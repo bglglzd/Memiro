@@ -47,3 +47,6 @@ pub mod wasapi_recorder;
 pub mod mac_recorder;
 #[cfg(target_os = "macos")]
 pub mod mac_audiotap;
+
+#[cfg(target_os = "linux")]
+pub mod linux_recorder;
