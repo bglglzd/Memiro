@@ -491,6 +491,7 @@ pub fn run() {
             commands::merged_audio,
             commands::open_meeting_folder,
             commands::get_backend_log,
+            commands::log_frontend,
             commands::set_autorecord,
             commands::recluster_speakers,
             commands::has_voice_analysis,

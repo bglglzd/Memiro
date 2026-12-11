@@ -31,6 +31,16 @@ function stringifyErr(e: unknown): string {
 export function log(level: Level, msg: string): void {
   entries.push({ t: stamp(), level, msg });
   if (entries.length > MAX) entries.shift();
+  if (level === "error") persist(msg);
+}
+
+/// Ошибки дублируются в бэкенд-лог (`3uxo.log`): в памяти они пропадают при
+/// перезапуске, а по логу их можно разобрать потом.
+function persist(msg: string): void {
+  if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+  import("@tauri-apps/api/core")
+    .then(({ invoke }) => invoke("log_frontend", { msg }))
+    .catch(() => {});
 }
 
 export function logInfo(msg: string): void {

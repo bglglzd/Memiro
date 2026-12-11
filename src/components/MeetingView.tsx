@@ -5,6 +5,13 @@ import { listen } from "@tauri-apps/api/event";
 import type { ExportTrack, Meeting, ReportKind, Transcript, TranscribeState } from "../types";
 import { api, releaseUrl } from "../api";
 import { logError } from "../log";
+
+/// Состояние <audio> для лога: схема ссылки, готовность, код ошибки медиа.
+function mediaState(a: HTMLMediaElement): string {
+  const scheme = (a.currentSrc || a.src || "none").split(":")[0];
+  const err = a.error ? `err=${a.error.code} ${a.error.message}` : "err=-";
+  return `src=${scheme} ready=${a.readyState} net=${a.networkState} ${err}`.trim();
+}
 import { getMeetingLanguage, setMeetingLanguage } from "../language";
 import { getLabels, setLabels as saveLabels, nameForSpeaker } from "../labels";
 import type { SpeakerLabels } from "../labels";
@@ -333,6 +340,7 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
           take(await api.trackUrl(meeting.id, "system.wav", bust), setSysUrl);
         }
       } catch (e) {
+        logError(`tracks ${meeting.id}`, e);
         if (alive) setError(`Не удалось загрузить запись: ${String(e)}`);
       }
     })();
@@ -410,6 +418,7 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
           mic.pause();
           sysRef.current?.pause();
           setPlaying(false);
+          logError(`play ${meeting.id} (${mediaState(mic)})`, e);
           setError(`Не удалось воспроизвести запись: ${String(e)}`);
         });
       setPlaying(true);
@@ -940,6 +949,7 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
           }}
           onError={() => {
             setPlaying(false);
+            if (micUrl && micRef.current) logError(`audio ${meeting.id}`, mediaState(micRef.current));
             if (micUrl) setError("Не удалось загрузить звуковую дорожку.");
           }}
           onEnded={() => { sysRef.current?.pause(); setPlaying(false); }}

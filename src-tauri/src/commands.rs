@@ -72,6 +72,14 @@ pub(crate) fn flog(data_root: &Path, msg: &str) {
     }
 }
 
+/// Ошибка интерфейса → строка в `3uxo.log`: переживает перезапуск, видна в
+/// «Копировать лог». Длина ограничена, переводы строк — в пробелы.
+#[tauri::command]
+pub fn log_frontend(state: tauri::State<AppState>, msg: String) {
+    let line: String = msg.chars().take(2000).map(|c| if c == '\n' { ' ' } else { c }).collect();
+    flog(&state.data_root, &format!("ui: {line}"));
+}
+
 /// Возвращает «хвост» бэкенд-лога (последние ~64 КБ) для диагностики.
 #[tauri::command]
 pub fn get_backend_log(state: tauri::State<AppState>) -> AppResult<String> {
@@ -672,8 +680,14 @@ pub async fn transcribe(
                         &|done, total| {
                             emit("diarize", 75.0 + done as f32 / total.max(1) as f32 * 25.0, done, total)
                         },
-                    )?;
-                    assign_speakers(segs, diar)
+                    );
+                    match diar {
+                        Ok(diar) => assign_speakers(segs, diar),
+                        Err(e) => {
+                            diarize_failed(&state.data_root, &e);
+                            uxo_core::transcript::single_speaker(segs, "spk0")
+                        }
+                    }
                 }
             }
             #[cfg(not(feature = "diarize"))]
@@ -762,9 +776,17 @@ pub async fn transcribe(
                         &|done, total| {
                             emit("diarize", sys_end + done as f32 / total.max(1) as f32 * (100.0 - sys_end), done, total)
                         },
-                    )?;
-                    let room = collapse_single_speaker(assign_speakers(mic_segs, diar), ME);
-                    merge_transcripts(room, single_speaker(system_segs, THEM))
+                    );
+                    match diar {
+                        Ok(diar) => {
+                            let room = collapse_single_speaker(assign_speakers(mic_segs, diar), ME);
+                            merge_transcripts(room, single_speaker(system_segs, THEM))
+                        }
+                        Err(e) => {
+                            diarize_failed(&state.data_root, &e);
+                            merge_tracks(mic_segs, system_segs)
+                        }
+                    }
                 } else if will_diarize && !system_segs.is_empty() {
                     let diar = diarize_track(
                         &state.data_root,
@@ -776,11 +798,19 @@ pub async fn transcribe(
                         &|done, total| {
                             emit("diarize", sys_end + done as f32 / total.max(1) as f32 * (100.0 - sys_end), done, total)
                         },
-                    )?;
-                    // Один голос у собеседников → привычный «Собеседник».
-                    let them = collapse_single_speaker(assign_speakers(system_segs, diar), THEM);
-                    let me = single_speaker(mic_segs, ME);
-                    merge_transcripts(me, them)
+                    );
+                    match diar {
+                        Ok(diar) => {
+                            // Один голос у собеседников → привычный «Собеседник».
+                            let them = collapse_single_speaker(assign_speakers(system_segs, diar), THEM);
+                            let me = single_speaker(mic_segs, ME);
+                            merge_transcripts(me, them)
+                        }
+                        Err(e) => {
+                            diarize_failed(&state.data_root, &e);
+                            merge_tracks(mic_segs, system_segs)
+                        }
+                    }
                 } else {
                     merge_tracks(mic_segs, system_segs)
                 }
@@ -1645,6 +1675,14 @@ fn normalize_track(data_root: &Path, id: &str, track: &str) -> AppResult<PathBuf
 /// Анализ голосов дорожки (модели качаются один раз) → разметка говорящих.
 /// Эмбеддинги кешируются в `diarization.json`: потом число голосов можно
 /// поменять мгновенно (`recluster_speakers`), без повторного анализа.
+/// Голоса не разделились (нет сети для моделей, сбой ONNX) — расшифровку не
+/// теряем: текст остаётся с «Я»/«Собеседник», голоса можно разделить позже
+/// повторной расшифровкой.
+#[cfg(feature = "diarize")]
+fn diarize_failed(data_root: &Path, e: &AppError) {
+    flog(data_root, &format!("diarize failed, transcript kept without voices: {e}"));
+}
+
 #[cfg(feature = "diarize")]
 #[allow(clippy::too_many_arguments)]
 fn diarize_track(
