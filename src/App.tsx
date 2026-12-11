@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "./api";
-import { getSettings } from "./settings";
+import { getSettings, isAiConfigured } from "./settings";
 import { resolveProcesses } from "./autorecord";
-import { pickNewRecordings, speakerPref } from "./autotranscribe";
+import { pickNewRecordings, speakerPref, tidyTargets } from "./autotranscribe";
 import type { Collection, Meeting, TranscribeState, TrackLevels } from "./types";
 import { getLabels, setLabels } from "./labels";
 import { Sidebar } from "./components/Sidebar";
@@ -16,7 +16,7 @@ import { findUpdate, UPDATE_INTERVAL_MS } from "./updater";
 import type { UpdateInfo } from "./updater";
 import { UpdateDialog } from "./components/UpdateDialog";
 import type { MeetingPatch } from "./components/MeetingEditDialog";
-import { runAutoAi, runAutoCorrect } from "./aiauto";
+import { runAutoAi, runAutoCorrect, titleIsAuto } from "./aiauto";
 import { AI_MODEL_EVENT, syncServerModel } from "./aimodel";
 import type { AiModelChange } from "./aimodel";
 import { useAppMenu } from "./appmenu";
@@ -288,6 +288,33 @@ export default function App() {
     };
   }, [refresh, transcribeNewRecordings]);
 
+  // «Привести в порядок»: старые записи без расшифровки — расшифровать (после
+  // этого ИИ сам даст название и итоги), расшифрованные без названия — назвать.
+  const [tidyBusy, setTidyBusy] = useState(false);
+  const tidy = tidyTargets(meetings, titleIsAuto);
+  const runTidy = useCallback(async () => {
+    if (tidyBusy) return;
+    setTidyBusy(true);
+    try {
+      const t = tidyTargets(await api.listMeetings(), titleIsAuto);
+      for (const m of t.name) {
+        if (await runAutoAi(m)) await refresh();
+      }
+      for (const m of t.transcribe) {
+        if (trans[m.id]?.running) continue;
+        autoStarted.current.add(m.id);
+        const isSolo = localStorage.getItem(`3uxo.solo.${m.id}`) === "1";
+        await startTranscription(m.id, isSolo ? 1 : speakerPref(m.id), isSolo);
+        void api.mergedAudio(m.id).catch(() => {});
+      }
+    } catch (e) {
+      setListNote({ text: `Не удалось привести записи в порядок: ${String(e)}`, warn: true });
+    } finally {
+      setTidyBusy(false);
+      await refresh().catch(() => {});
+    }
+  }, [tidyBusy, refresh, startTranscription, trans]);
+
   const handleStart = async () => {
     try {
       const id = await api.startRecording();
@@ -428,6 +455,7 @@ export default function App() {
           setNavOpen(false);
         }}
         onDelete={handleDelete}
+        tidy={{ transcribe: tidy.transcribe.length, name: isAiConfigured(getSettings()) ? tidy.name.length : 0, busy: tidyBusy, onRun: () => void runTidy() }}
         onEdit={handleEdit}
         collections={collections}
         onCreateFolder={(name) => listAction(() => api.createCollection(name), "Не удалось создать папку")}

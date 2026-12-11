@@ -25,3 +25,19 @@ export function speakerPref(id: string): number | null {
   const n = v && v !== "auto" ? Number(v) : NaN;
   return Number.isFinite(n) && n > 0 ? n : null;
 }
+
+/// Название, которое бэкенд даёт новой записи.
+export const DEFAULT_TITLE = "Новая встреча";
+
+/// Что нужно привести в порядок: записи без расшифровки и расшифрованные
+/// встречи без названия (название не правили вручную и ИИ его не ставил).
+export function tidyTargets(
+  meetings: Meeting[],
+  titleIsAuto: (id: string) => boolean,
+): { transcribe: Meeting[]; name: Meeting[] } {
+  const untitled = (m: Meeting) => (m.title.trim() === "" || m.title.trim() === DEFAULT_TITLE) && titleIsAuto(m.id);
+  return {
+    transcribe: meetings.filter((m) => m.status === "recorded" && m.duration_secs >= MIN_AUTO_SECS),
+    name: meetings.filter((m) => m.status === "transcribed" && untitled(m)),
+  };
+}

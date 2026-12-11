@@ -36,6 +36,8 @@ interface Props {
   onMove: (id: string, collection: string) => void | Promise<void>;
   /// Объединить записи (в этом порядке) в одну встречу.
   onMerge: (ids: string[]) => Promise<void>;
+  /// Старые записи без расшифровки/названия: сколько и запуск «привести в порядок».
+  tidy?: { transcribe: number; name: number; busy: boolean; onRun: () => void };
 }
 
 export function Sidebar(p: Props) {
@@ -255,6 +257,29 @@ export function Sidebar(p: Props) {
               setNewFolder(null);
             }}
           />
+        )}
+        {p.tidy && (p.tidy.transcribe > 0 || p.tidy.name > 0 || p.tidy.busy) && (
+          <div className="tidy-note" role="status">
+            <span>
+              {p.tidy.busy
+                ? "Привожу записи в порядок…"
+                : [
+                    p.tidy.transcribe > 0 ? `без расшифровки: ${p.tidy.transcribe}` : "",
+                    p.tidy.name > 0 ? `без названия: ${p.tidy.name}` : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+            </span>
+            {!p.tidy.busy && (
+              <button
+                className="btn small"
+                onClick={p.tidy.onRun}
+                title="Расшифровать старые записи по очереди и дать встречам названия по содержанию (названия, заданные вами, не меняются)"
+              >
+                Расшифровать и назвать
+              </button>
+            )}
+          </div>
         )}
         <MeetingList
           meetings={filtered}

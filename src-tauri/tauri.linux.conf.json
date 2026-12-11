@@ -4,7 +4,7 @@
     "createUpdaterArtifacts": false,
     "linux": {
       "deb": {
-        "depends": ["libwebkit2gtk-4.1-0", "libgtk-3-0t64", "libayatana-appindicator3-1", "libopus0", "libgomp1", "pipewire-bin"]
+        "depends": ["libwebkit2gtk-4.1-0", "libgtk-3-0t64", "libayatana-appindicator3-1", "libopus0", "libgomp1", "pipewire-bin", "libvulkan1"]
       }
     }
   }

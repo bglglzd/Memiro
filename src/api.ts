@@ -20,10 +20,12 @@ import type {
   MissDiagnosis,
 } from "./types";
 import { logError, logInfo } from "./log";
-import { conversationLanguages, getSettings, isAiConfigured } from "./settings";
+import { getSettings, isAiConfigured } from "./settings";
 import { applyFixes, applyFixesToTranscript, getFixes, mergeFixes, mergeTranscriptEdits, setFixes, withMeetingTextWrite } from "./fixes";
 import type { Fix } from "./fixes";
 import { platform } from "./platform";
+import { getMeetingLanguage } from "./language";
+import type { MeetingLanguage } from "./language";
 import { REPORT_ORDER } from "./reports";
 
 /// Ссылка на локальный файл, которую сможет проиграть <audio>. WebKitGTK
@@ -61,13 +63,13 @@ async function applyStoredTranscriptRules(id: string, transcript: Transcript): P
 }
 
 /// Пустые строки → undefined, чтобы на стороне Rust получился None.
-function whisperOptions(w: WhisperConfig) {
+function whisperOptions(w: WhisperConfig, language: MeetingLanguage = "ru") {
   return {
     whisperPath: w.whisperPath || undefined,
     model: w.model || undefined,
-    language: "ru",
+    language,
     vocabulary: [w.vocabulary, w.learned].map((v) => v?.trim()).filter(Boolean).join("\n") || undefined,
-    languages: conversationLanguages(w),
+    languages: [language],
   };
 }
 
@@ -104,7 +106,7 @@ export const api = {
     return withMeetingTextWrite(id, async () => {
       const transcript = await inv<Transcript>("transcribe", {
         id,
-        options: { ...whisperOptions(whisper), cloud },
+        options: { ...whisperOptions(whisper, getMeetingLanguage(id)), cloud },
         speakerCount: speakerCount ?? null,
         solo: solo ?? null,
         totalVoices: totalVoices ?? null,

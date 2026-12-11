@@ -5,6 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { ExportTrack, Meeting, ReportKind, Transcript, TranscribeState } from "../types";
 import { api, releaseUrl } from "../api";
 import { logError } from "../log";
+import { getMeetingLanguage, setMeetingLanguage } from "../language";
 import { getLabels, setLabels as saveLabels, nameForSpeaker } from "../labels";
 import type { SpeakerLabels } from "../labels";
 import { activeSegmentIndex } from "../playback";
@@ -15,7 +16,7 @@ import { applyPolicy } from "../profanity";
 import { findGaps, insertSegments, newSegmentAfter, newSegmentAt, setSegmentText, speakerNear } from "../transcriptedit";
 import { learnedLabel, learnFromEdit, mergeLearned } from "../learn";
 import type { Gap } from "../transcriptedit";
-import { conversationLanguages, getSettings, isAiConfigured, profanityPolicy, saveSettings, SETTINGS_EVENT } from "../settings";
+import { getSettings, isAiConfigured, profanityPolicy, saveSettings, SETTINGS_EVENT } from "../settings";
 import { runAutoCorrect, TRANSCRIPT_EVENT } from "../aiauto";
 import { TranscriptView } from "./TranscriptView";
 import { SpeakersPanel } from "./SpeakersPanel";
@@ -69,6 +70,9 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
   // Расшифровываем только микрофон, один голос «Я», без диаризации.
   const isSolo =
     !isImported && localStorage.getItem(`3uxo.solo.${meeting.id}`) === "1";
+
+  const [lang, setLang] = useState(() => getMeetingLanguage(meeting.id));
+  useEffect(() => setLang(getMeetingLanguage(meeting.id)), [meeting.id]);
 
   const micRef = useRef<HTMLAudioElement>(null);
   const sysRef = useRef<HTMLAudioElement>(null);
@@ -583,8 +587,8 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
   const recognizeGap = async (g: Gap) => {
     if (!transcript) return;
     try {
-      const w = getSettings().whisper;
-      const segs = await api.recognizeRange(meeting.id, g.start, g.end, w.language, conversationLanguages(w));
+      const lang = getMeetingLanguage(meeting.id);
+      const segs = await api.recognizeRange(meeting.id, g.start, g.end, lang, [lang]);
       if (segs.length === 0) {
         setNotice(`В промежутке ${clock(g.start)}–${clock(g.end)} речь не распознана — можно дописать вручную.`);
         return;
@@ -703,6 +707,23 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
             : `${n} ${plural(n, "собеседник", "собеседника", "собеседников")}`}
         </option>
       ))}
+    </select>
+  );
+
+  const languageSelect = (
+    <select
+      className="speaker-count"
+      value={lang}
+      onChange={(e) => {
+        const v = e.target.value === "en" ? "en" : "ru";
+        setMeetingLanguage(meeting.id, v);
+        setLang(v);
+      }}
+      title="Язык разговора: весь разговор распознаётся на этом языке"
+      aria-label="Язык разговора"
+    >
+      <option value="ru">Русский</option>
+      <option value="en">English</option>
     </select>
   );
 
@@ -987,6 +1008,7 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
               >
                 ✎
               </button>
+              {languageSelect}
               <button
                 className="btn ghost icon-btn"
                 onClick={doTranscribe}
@@ -999,6 +1021,7 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
           ) : (
             <div className="btn-row">
               {speakerSelect}
+              {languageSelect}
               <button className="btn primary" onClick={doTranscribe}>
                 Расшифровать
               </button>

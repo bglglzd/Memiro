@@ -42,6 +42,7 @@ vi.mock("../aimodel", () => ({
 }));
 vi.mock("../aiauto", () => ({
   runAutoAi: async () => false,
+  titleIsAuto: () => true,
   runAutoCorrect: async () => {},
 }));
 vi.mock("../appmenu", () => ({ useAppMenu: () => {} }));

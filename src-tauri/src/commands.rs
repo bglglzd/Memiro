@@ -521,8 +521,18 @@ pub fn toggle_recording_state<R: tauri::Runtime>(app: &tauri::AppHandle<R>, stat
     }
 }
 
-/// Язык распознавания — всегда русский.
+/// Язык распознавания по умолчанию — русский.
 const RU: &str = "ru";
+
+/// Язык встречи: весь разговор на одном языке — русском (по умолчанию) или
+/// английском. Других языков нет: смешанный режим давал «перевод» русской
+/// речи на английский (до v0.14.1).
+fn meeting_language(requested: Option<&str>) -> &'static str {
+    match requested.map(|l| l.trim().to_lowercase()) {
+        Some(l) if l == "en" => "en",
+        _ => RU,
+    }
+}
 
 // Асинхронная: тяжёлая работа (загрузка модели + whisper) уходит с главного
 // потока, поэтому окно не зависает и можно ходить по другим встречам.
@@ -544,10 +554,11 @@ pub async fn transcribe(
     // расшифровке), а не собеседников.
     total_voices: Option<bool>,
 ) -> AppResult<Transcript> {
-    // Распознавание только на русском (с v0.14.1): английского в разговоре
-    // не бывает, а Parakeet/Whisper иначе выдают английский перевод речи.
-    options.language = Some(RU.into());
-    options.languages = Some(vec![RU.into()]);
+    // Один язык на всю встречу (русский или английский): Parakeet/Whisper
+    // без жёсткого языка выдают перевод речи вместо текста.
+    let lang = meeting_language(options.language.as_deref());
+    options.language = Some(lang.into());
+    options.languages = Some(vec![lang.into()]);
     let _ = &total_voices; // нужен только с фичей diarize
     // Импортированная встреча — одна дорожка audio.wav; записанная — mic+system.
     let imported = state.repo.lock().unwrap().get(&id)?.source == "imported";
@@ -1334,8 +1345,9 @@ pub async fn recognize_range(
     languages: Option<Vec<String>>,
 ) -> AppResult<Vec<uxo_core::transcript::Segment>> {
     let data_root = state.data_root.clone();
-    let _ = (language, languages);
-    let (language, allowed) = (Some(RU.to_string()), vec![RU.to_string()]);
+    let _ = languages;
+    let lang = meeting_language(language.as_deref());
+    let (language, allowed) = (Some(lang.to_string()), vec![lang.to_string()]);
     tauri::async_runtime::spawn_blocking(move || recognize_range_blocking(&data_root, &id, start, end, language, allowed))
         .await
         .map_err(|e| AppError::Audio(format!("recognize join: {e}")))?

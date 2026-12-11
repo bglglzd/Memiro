@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pickNewRecordings, speakerPref } from "../autotranscribe";
+import { pickNewRecordings, speakerPref, tidyTargets } from "../autotranscribe";
 import type { Meeting } from "../types";
 
 const m = (id: string, at: string, extra: Partial<Meeting> = {}): Meeting => ({
@@ -29,5 +29,20 @@ describe("speakerPref", () => {
     expect(speakerPref("a")).toBe(3);
     expect(speakerPref("b")).toBeNull();
     expect(speakerPref("c")).toBeNull();
+  });
+});
+
+describe("tidyTargets", () => {
+  it("lists untranscribed recordings and untitled transcribed meetings", () => {
+    const list = [
+      m("rec", "2026-12-01T10:00:00Z"),
+      m("blip", "2026-12-01T10:00:00Z", { duration_secs: 2 }),
+      m("untitled", "2026-12-01T10:00:00Z", { status: "transcribed", title: "Новая встреча" }),
+      m("named", "2026-12-01T10:00:00Z", { status: "transcribed", title: "юра" }),
+      m("edited", "2026-12-01T10:00:00Z", { status: "transcribed", title: "Новая встреча" }),
+    ];
+    const t = tidyTargets(list, (id) => id !== "edited");
+    expect(t.transcribe.map((x) => x.id)).toEqual(["rec"]);
+    expect(t.name.map((x) => x.id)).toEqual(["untitled"]);
   });
 });
