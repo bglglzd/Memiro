@@ -464,6 +464,8 @@ pub fn run() {
             commands::update_meeting_meta,
             commands::save_text_file,
             commands::export_audio,
+            commands::merged_audio,
+            commands::open_meeting_folder,
             commands::get_backend_log,
             commands::set_autorecord,
             commands::recluster_speakers,

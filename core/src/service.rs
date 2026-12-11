@@ -465,6 +465,54 @@ pub fn track_path(data_root: &Path, id: &str, track_file: &str) -> AppResult<Pat
     Ok(path)
 }
 
+/// Сводная запись разговора (см. [`crate::mixdown`]) — производный файл,
+/// пересоздаётся из дорожек; правка аудио его удаляет.
+pub const MERGED_FILE: &str = "merged.wav";
+
+fn modified(p: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(p).and_then(|m| m.modified()).ok()
+}
+
+fn wav_len(p: &Path) -> Option<u32> {
+    hound::WavReader::open(p).ok().map(|r| r.duration())
+}
+
+/// Путь к сводной записи встречи; создаёт/обновляет `merged.wav`, если его
+/// нет или дорожки новее. Импорт (одна дорожка `audio.wav`) — сама дорожка.
+/// Микрофон берётся очищенным от собеседника из колонок (`mic_echo.wav`),
+/// если такая версия есть и совпадает с `mic.wav` по длине, — иначе в сводной
+/// записи собеседник звучал бы дважды.
+pub fn merged_audio(data_root: &Path, id: &str) -> AppResult<PathBuf> {
+    validate_id(id)?;
+    let dir = meeting_dir(data_root, id);
+    let (mic, system, single) = (dir.join("mic.wav"), dir.join("system.wav"), dir.join("audio.wav"));
+    if !mic.exists() && !system.exists() {
+        if single.exists() {
+            return Ok(single);
+        }
+        return Err(AppError::NotFound(format!("аудио встречи {id}")));
+    }
+    let echo = dir.join("mic_echo.wav");
+    let mic_src = if mic.exists() && echo.exists() && wav_len(&echo).is_some() && wav_len(&echo) == wav_len(&mic) && modified(&echo) >= modified(&mic) {
+        echo
+    } else {
+        mic
+    };
+    let sources: Vec<PathBuf> = [mic_src, system].into_iter().filter(|p| p.exists()).collect();
+    let dst = dir.join(MERGED_FILE);
+    let newest = sources.iter().filter_map(|p| modified(p)).max();
+    if dst.exists() && modified(&dst).is_some() && modified(&dst) >= newest {
+        return Ok(dst);
+    }
+    crate::mixdown::mix_files(&sources[0], sources.get(1).map(|p| p.as_path()), &dst)?;
+    Ok(dst)
+}
+
+/// Сводная запись устарела после правки или отката аудио.
+fn drop_merged(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join(MERGED_FILE));
+}
+
 // ── Правка аудио: вырезание фрагментов с сохранением оригинала ───────────────
 
 /// Состояние аудио-редактора встречи для фронтенда.
@@ -545,6 +593,7 @@ pub fn apply_audio_edit_files(data_root: &Path, id: &str, cuts: &[Range]) -> App
         return Err(AppError::NotFound(format!("аудио встречи {id}")));
     }
     backup_originals(&dir, &tracks)?;
+    drop_merged(&dir);
 
     let mut longest = 0.0f64;
     for t in &tracks {
@@ -596,6 +645,7 @@ pub fn revert_audio_edit_files(data_root: &Path, id: &str) -> AppResult<u64> {
             "оригинал не сохранён — правок аудио не было".into(),
         ));
     }
+    drop_merged(&dir);
     let transcript_orig = dir.join("transcript.orig.json");
     if transcript_orig.exists() {
         std::fs::copy(&transcript_orig, dir.join("transcript.json"))?;
@@ -1597,5 +1647,34 @@ mod tests {
 
         assert_eq!(transcript.segments.len(), 2);
         assert!(transcript.segments.iter().all(|s| s.speaker == "spk0"));
+    }
+
+    #[test]
+    fn merged_audio_is_created_cached_and_dropped_by_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let meeting = meeting_dir(dir.path(), "m1");
+        std::fs::create_dir_all(&meeting).unwrap();
+        crate::audio::write_silence_wav(&meeting.join("mic.wav"), 2).unwrap();
+        crate::audio::write_silence_wav(&meeting.join("system.wav"), 3).unwrap();
+        let p = merged_audio(dir.path(), "m1").unwrap();
+        assert_eq!(p, meeting.join(MERGED_FILE));
+        assert_eq!(crate::audio::wav_duration_secs(&p).unwrap(), 3);
+        let first = modified(&p);
+        assert_eq!(modified(&merged_audio(dir.path(), "m1").unwrap()), first, "свежий файл не пересоздаётся");
+        apply_audio_edit_files(dir.path(), "m1", &[Range { start_secs: 0.0, end_secs: 1.0 }]).unwrap();
+        assert!(!p.exists(), "правка удаляет устаревшую сводную запись");
+        assert_eq!(crate::audio::wav_duration_secs(&merged_audio(dir.path(), "m1").unwrap()).unwrap(), 2);
+        revert_audio_edit_files(dir.path(), "m1").unwrap();
+        assert!(!p.exists());
+    }
+
+    #[test]
+    fn merged_audio_of_import_is_the_track_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let meeting = meeting_dir(dir.path(), "m2");
+        std::fs::create_dir_all(&meeting).unwrap();
+        crate::audio::write_silence_wav(&meeting.join("audio.wav"), 1).unwrap();
+        assert_eq!(merged_audio(dir.path(), "m2").unwrap(), meeting.join("audio.wav"));
+        assert!(merged_audio(dir.path(), "nope").is_err());
     }
 }

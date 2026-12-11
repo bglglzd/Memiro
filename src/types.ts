@@ -24,6 +24,8 @@ export interface Collection {
 }
 
 export type TrackFile = "mic.wav" | "system.wav" | "audio.wav";
+/// Что можно скачать: дорожка или сводная запись разговора.
+export type ExportTrack = TrackFile | "merged.wav";
 
 /// Идентификатор говорящего: "me"/"them" для записей, "spk0"/"spk1"/… для
 /// импортированных (после диаризации).
@@ -167,6 +169,8 @@ export interface AppSettings {
   /// Нецензурная лексика: `censor` — скрывать пометкой «[нецензурно]»
   /// (по умолчанию), `verbatim` — дословно. Применяется при показе/экспорте/ИИ.
   profanity?: "censor" | "verbatim";
+  /// Расшифровывать запись сразу после остановки (затем — название и итоги).
+  autoTranscribe?: boolean;
 }
 
 /// Разрешения macOS: `granted` / `denied` / `undetermined` / `unknown`.

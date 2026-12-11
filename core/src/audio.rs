@@ -303,6 +303,69 @@ pub fn concat_wavs(parts: &[PathBuf], dst: &Path) -> AppResult<()> {
     Ok(())
 }
 
+/// Участки речи, склеенные без длинной тишины: распознаём только их.
+/// `map` — куски `(начало в склейке, начало в оригинале, длина)` в сэмплах.
+pub struct Compacted {
+    pub samples: Vec<f32>,
+    pub map: Vec<(usize, usize, usize)>,
+}
+
+impl Compacted {
+    /// Время в склейке (с) → время в исходной записи (с). Внутри вставленной
+    /// паузы — конец предыдущего куска.
+    pub fn to_original(&self, secs: f64, rate: usize) -> f64 {
+        let pos = (secs.max(0.0) * rate as f64) as usize;
+        let mut best = 0.0;
+        for &(c, o, len) in &self.map {
+            if pos < c {
+                break;
+            }
+            best = (o + (pos - c).min(len)) as f64 / rate as f64;
+        }
+        best
+    }
+}
+
+/// Убирает длинную тишину: кадры по 30 мс громче порога — речь; к ним
+/// добавляется `pad` с каждой стороны, паузы короче `max_gap` остаются
+/// внутри куска; куски склеиваются через `joint` тишины. Порог — по шуму
+/// дорожки (×3), но не выше 0.01 RMS (ниже — реплики и так отбрасываются
+/// как галлюцинации) и не ниже 0.004. Если речи почти нет — пустая склейка.
+pub fn compact_speech(samples: &[f32], rate: usize, pad: usize, max_gap: usize, joint: usize) -> Compacted {
+    let frame = (rate * 3 / 100).max(1);
+    let levels: Vec<f32> = samples
+        .chunks(frame)
+        .map(|c| (c.iter().map(|v| v * v).sum::<f32>() / c.len() as f32).sqrt())
+        .collect();
+    let mut sorted = levels.clone();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let floor = sorted.get(sorted.len() / 10).copied().unwrap_or(0.0);
+    let th = (floor * 3.0).clamp(0.004, 0.01);
+    // Интервалы речи в сэмплах с полями и слиянием коротких пауз.
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    for (i, &l) in levels.iter().enumerate() {
+        if l < th {
+            continue;
+        }
+        let a = (i * frame).saturating_sub(pad);
+        let b = ((i + 1) * frame + pad).min(samples.len());
+        match spans.last_mut() {
+            Some(last) if a <= last.1 + max_gap => last.1 = last.1.max(b),
+            _ => spans.push((a, b)),
+        }
+    }
+    let mut out = Vec::with_capacity(spans.iter().map(|s| s.1 - s.0 + joint).sum());
+    let mut map = Vec::with_capacity(spans.len());
+    for (a, b) in spans {
+        if !out.is_empty() {
+            out.extend(std::iter::repeat(0.0).take(joint));
+        }
+        map.push((out.len(), a, b - a));
+        out.extend_from_slice(&samples[a..b]);
+    }
+    Compacted { samples: out, map }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -462,5 +525,32 @@ mod tests {
         let dst = dir.path().join("all.wav");
         concat_wavs(&[a, missing], &dst).unwrap();
         assert_eq!(wav_duration_secs(&dst).unwrap(), 2);
+    }
+
+    #[test]
+    fn compact_speech_drops_long_silence_and_maps_times_back() {
+        let rate = 1000;
+        let mut x = vec![0.0f32; 20_000];
+        for v in &mut x[2_000..3_000] { *v = 0.2; }
+        for v in &mut x[3_500..4_000] { *v = 0.2; } // пауза 0.5 с — тот же кусок
+        for v in &mut x[15_000..16_000] { *v = 0.2; }
+        let c = compact_speech(&x, rate, 100, 1_000, 300);
+        assert_eq!(c.map.len(), 2);
+        assert!(c.samples.len() < 5_000, "тишина вырезана: {}", c.samples.len());
+        // Начало второго куска в склейке → своё место в оригинале.
+        let (cs, os, _) = c.map[1];
+        let t = c.to_original(cs as f64 / rate as f64 + 0.5, rate);
+        assert!((t - (os as f64 / rate as f64 + 0.5)).abs() < 1e-9);
+        assert!((os as i64 - 14_900).abs() <= 30, "поле перед речью: {os}");
+        assert!(c.to_original(0.0, rate) >= 1.8);
+    }
+
+    #[test]
+    fn compact_speech_of_silence_is_empty_and_noise_is_kept() {
+        let c = compact_speech(&vec![0.0f32; 16_000], 16_000, 1_600, 16_000, 8_000);
+        assert!(c.samples.is_empty() && c.map.is_empty());
+        let noisy: Vec<f32> = (0..32_000).map(|i| if i % 2 == 0 { 0.05 } else { -0.05 }).collect();
+        let c = compact_speech(&noisy, 16_000, 1_600, 16_000, 8_000);
+        assert_eq!(c.samples.len(), 32_000, "ровный шум не режется");
     }
 }

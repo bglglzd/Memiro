@@ -3,6 +3,7 @@ import type {
   Meeting,
   Collection,
   TrackFile,
+  ExportTrack,
   Transcript,
   AiConfig,
   MetadataSuggestion,
@@ -22,7 +23,26 @@ import { logError, logInfo } from "./log";
 import { conversationLanguages, getSettings, isAiConfigured } from "./settings";
 import { applyFixes, applyFixesToTranscript, getFixes, mergeFixes, mergeTranscriptEdits, setFixes, withMeetingTextWrite } from "./fixes";
 import type { Fix } from "./fixes";
+import { platform } from "./platform";
 import { REPORT_ORDER } from "./reports";
+
+/// Ссылка на локальный файл, которую сможет проиграть <audio>. WebKitGTK
+/// (Linux) не загружает медиа по схеме asset:// — ошибка
+/// MEDIA_ERR_SRC_NOT_SUPPORTED, звука нет. Там байты читаются через fetch и
+/// отдаются плееру blob-ссылкой (её нужно освободить: URL.revokeObjectURL).
+export async function playableUrl(path: string, bust?: number): Promise<string> {
+  const url = convertFileSrc(path);
+  const versioned = bust ? `${url}?v=${bust}` : url;
+  if (platform !== "linux") return versioned;
+  const response = await fetch(versioned);
+  if (!response.ok) throw new Error(`Не удалось загрузить аудио (${response.status})`);
+  return URL.createObjectURL(new Blob([await response.blob()], { type: "audio/wav" }));
+}
+
+/// Освобождает ссылку, выданную `playableUrl` (asset-ссылки не трогает).
+export function releaseUrl(url: string): void {
+  if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+}
 
 /// invoke с логированием ошибок в диагностику.
 async function inv<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -202,7 +222,7 @@ export const api = {
   saveTextFile: (path: string, content: string): Promise<void> =>
     inv("save_text_file", { path, content }),
 
-  exportAudio: (id: string, trackFile: TrackFile, dest: string): Promise<void> =>
+  exportAudio: (id: string, trackFile: ExportTrack, dest: string): Promise<void> =>
     inv("export_audio", { id, trackFile, dest }),
 
   /// Карта громкости дорожки для таймлайна редактора (`buckets` корзин).
@@ -321,9 +341,22 @@ export const api = {
     bust?: number,
   ): Promise<string> {
     const path: string = await inv("track_path", { id, trackFile });
-    const url = convertFileSrc(path);
-    return bust ? `${url}?v=${bust}` : url;
+    return playableUrl(path, bust);
   },
+
+  /// Ссылка для <audio> на сводную запись разговора («Я» + «Собеседник» на
+  /// одной дорожке; у импорта — сама запись). Файл создаётся при первом
+  /// запросе, поэтому первый вызов для длинной встречи занимает секунды.
+  async mergedUrl(id: string, bust?: number): Promise<string> {
+    const path: string = await inv("merged_audio", { id });
+    return playableUrl(path, bust);
+  },
+
+  /// Путь к сводной записи (создаёт её при необходимости).
+  mergedAudio: (id: string): Promise<string> => inv("merged_audio", { id }),
+
+  /// Открыть папку встречи в файловом менеджере; возвращает путь к папке.
+  openMeetingFolder: (id: string): Promise<string> => inv("open_meeting_folder", { id }),
 
   /// macOS: есть ли доступ к системному звуку («Запись экрана и системного
   /// звука»). `request` — показать системный запрос. На Windows всегда true.

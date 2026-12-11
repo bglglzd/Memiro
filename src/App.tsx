@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api } from "./api";
 import { getSettings } from "./settings";
 import { resolveProcesses } from "./autorecord";
+import { pickNewRecordings, speakerPref } from "./autotranscribe";
 import type { Collection, Meeting, TranscribeState, TrackLevels } from "./types";
 import { getLabels, setLabels } from "./labels";
 import { Sidebar } from "./components/Sidebar";
@@ -208,14 +209,6 @@ export default function App() {
     return () => clearInterval(id);
   }, [recording, paused]);
 
-  // События старта/стопа по горячей клавише / трею.
-  useEffect(() => {
-    const un = listen("recording-changed", () => refresh());
-    return () => {
-      un.then((f) => f());
-    };
-  }, [refresh]);
-
   // Прогресс расшифровки из бэкенда. mic → 0–50%, system → 50–100%.
   useEffect(() => {
     const un = listen<ProgressEvent>("transcribe-progress", (e) => {
@@ -260,6 +253,41 @@ export default function App() {
     [refresh],
   );
 
+  // Расшифровка сразу после остановки записи (кнопка, горячая клавиша, трей,
+  // авто-стоп): по очереди, затем сводная запись в папке встречи.
+  const sessionStart = useRef(Date.now() - 5000);
+  const autoStarted = useRef(new Set<string>());
+  const autoBusy = useRef(false);
+  const transcribeNewRecordings = useCallback(async () => {
+    if (getSettings().autoTranscribe === false || autoBusy.current) return;
+    autoBusy.current = true;
+    try {
+      for (;;) {
+        const next = pickNewRecordings(await api.listMeetings(), sessionStart.current, autoStarted.current)[0];
+        if (!next) break;
+        autoStarted.current.add(next.id);
+        const isSolo = localStorage.getItem(`3uxo.solo.${next.id}`) === "1";
+        await startTranscription(next.id, isSolo ? 1 : speakerPref(next.id), isSolo);
+        void api.mergedAudio(next.id).catch(() => {});
+      }
+    } catch {
+      /* список недоступен — пользователь запустит расшифровку вручную */
+    } finally {
+      autoBusy.current = false;
+    }
+  }, [startTranscription]);
+
+  // События старта/стопа по горячей клавише / трею.
+  useEffect(() => {
+    const un = listen<boolean>("recording-changed", (e) => {
+      void refresh();
+      if (e.payload === false) void transcribeNewRecordings();
+    });
+    return () => {
+      un.then((f) => f());
+    };
+  }, [refresh, transcribeNewRecordings]);
+
   const handleStart = async () => {
     try {
       const id = await api.startRecording();
@@ -281,6 +309,7 @@ export default function App() {
       setRecording(false);
       setPaused(false);
       if (m?.id) setSelectedId(m.id);
+      void transcribeNewRecordings();
     } catch (error) {
       setListNote({ text: `Не удалось сохранить запись: ${String(error)}`, warn: true });
     } finally {

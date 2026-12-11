@@ -18,6 +18,7 @@ pub mod enhance;
 pub mod error;
 pub mod langguard;
 pub mod merge;
+pub mod mixdown;
 pub mod misses;
 pub mod model;
 pub mod models;

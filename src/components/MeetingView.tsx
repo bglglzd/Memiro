@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
-import type { Meeting, ReportKind, Transcript, TranscribeState, TrackFile } from "../types";
-import { api } from "../api";
+import type { ExportTrack, Meeting, ReportKind, Transcript, TranscribeState } from "../types";
+import { api, releaseUrl } from "../api";
+import { logError } from "../log";
 import { getLabels, setLabels as saveLabels, nameForSpeaker } from "../labels";
 import type { SpeakerLabels } from "../labels";
 import { activeSegmentIndex } from "../playback";
@@ -299,18 +300,42 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
 
   // Ссылки на дорожки. `audioVersion` подмешивает метку версии в asset-URL:
   // после правки аудио путь тот же, и без неё webview отдаёт старый файл.
+  // Плеер играет сводную запись (вы и собеседник на одной дорожке) — без
+  // рассинхрона двух <audio>. Не вышло её собрать — прежние две дорожки.
   useEffect(() => {
+    let alive = true;
+    const urls: string[] = [];
     const bust = audioVersion || undefined;
-    if (isImported) {
-      api.trackUrl(meeting.id, "audio.wav", bust).then(setMicUrl).catch(() => {});
-      setSysUrl("");
-    } else {
-      api.trackUrl(meeting.id, "mic.wav", bust).then(setMicUrl).catch(() => {});
-      api
-        .trackUrl(meeting.id, "system.wav", bust)
-        .then(setSysUrl)
-        .catch(() => {});
-    }
+    setMicUrl("");
+    setSysUrl("");
+    setPlaying(false);
+    const take = (url: string, update: (u: string) => void) => {
+      if (!alive) { releaseUrl(url); return; }
+      urls.push(url);
+      update(url);
+    };
+    (async () => {
+      try {
+        take(await api.mergedUrl(meeting.id, bust), setMicUrl);
+        return;
+      } catch (e) {
+        logError(`merged audio ${meeting.id}`, e);
+      }
+      try {
+        if (isImported) {
+          take(await api.trackUrl(meeting.id, "audio.wav", bust), setMicUrl);
+        } else {
+          take(await api.trackUrl(meeting.id, "mic.wav", bust), setMicUrl);
+          take(await api.trackUrl(meeting.id, "system.wav", bust), setSysUrl);
+        }
+      } catch (e) {
+        if (alive) setError(`Не удалось загрузить запись: ${String(e)}`);
+      }
+    })();
+    return () => {
+      alive = false;
+      urls.forEach(releaseUrl);
+    };
   }, [meeting.id, isImported, audioVersion]);
 
   // Перезагрузка расшифровки, когда фоновая задача завершилась.
@@ -375,8 +400,14 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
       sysRef.current?.pause();
       setPlaying(false);
     } else {
-      void mic.play();
-      void sysRef.current?.play().catch(() => {});
+      void Promise.all([mic.play(), ...(sysUrl && sysRef.current ? [sysRef.current.play()] : [])])
+        .then(() => setPlaying(true))
+        .catch((e) => {
+          mic.pause();
+          sysRef.current?.pause();
+          setPlaying(false);
+          setError(`Не удалось воспроизвести запись: ${String(e)}`);
+        });
       setPlaying(true);
     }
   };
@@ -433,7 +464,17 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
     onMetaSaved();
   };
 
-  const downloadAudio = async (track: TrackFile, label: string) => {
+  const openFolder = async () => {
+    try {
+      // В папке сразу лежит и сводная запись разговора.
+      await api.mergedAudio(meeting.id).catch(() => {});
+      await api.openMeetingFolder(meeting.id);
+    } catch (e) {
+      setError(`Не удалось открыть папку встречи: ${String(e)}`);
+    }
+  };
+
+  const downloadAudio = async (track: ExportTrack, label: string) => {
     try {
       const path = await save({
         defaultPath: `${meeting.title || "meeting"} — ${label}.wav`,
@@ -827,6 +868,13 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
               <>
                 <button
                   className="btn ghost small"
+                  onClick={() => downloadAudio("merged.wav", "весь разговор")}
+                  title="Скачать весь разговор — вы и собеседник на одной дорожке (WAV)"
+                >
+                  ⬇ Весь разговор
+                </button>
+                <button
+                  className="btn ghost small"
                   onClick={() => downloadAudio("mic.wav", "Я")}
                   title="Скачать дорожку «Я» (WAV)"
                 >
@@ -841,6 +889,13 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
                 </button>
               </>
             )}
+            <button
+              className="btn ghost small"
+              onClick={() => void openFolder()}
+              title="Открыть папку встречи: ваша дорожка, дорожка собеседника, весь разговор, расшифровка"
+            >
+              📂 Папка
+            </button>
           </div>
         </div>
         <audio
@@ -862,7 +917,11 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
             const d = micRef.current?.duration;
             if (d && Number.isFinite(d)) setDuration(d);
           }}
-          onEnded={() => setPlaying(false)}
+          onError={() => {
+            setPlaying(false);
+            if (micUrl) setError("Не удалось загрузить звуковую дорожку.");
+          }}
+          onEnded={() => { sysRef.current?.pause(); setPlaying(false); }}
           preload="metadata"
         />
         <audio ref={sysRef} src={sysUrl || undefined} preload="metadata" />

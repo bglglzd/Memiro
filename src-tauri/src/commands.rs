@@ -1782,9 +1782,50 @@ pub fn export_audio(
     track_file: String,
     dest: String,
 ) -> AppResult<()> {
-    let src = service::track_path(&state.data_root, &id, &track_file)?;
+    let src = if track_file == service::MERGED_FILE {
+        service::merged_audio(&state.data_root, &id)?
+    } else {
+        service::track_path(&state.data_root, &id, &track_file)?
+    };
     std::fs::copy(&src, &dest)?;
     Ok(())
+}
+
+/// Сводная запись разговора («Я» + «Собеседник» на одной дорожке): путь к
+/// `merged.wav` (создаётся при первом запросе и после правок аудио).
+#[tauri::command]
+pub async fn merged_audio(state: tauri::State<'_, AppState>, id: String) -> AppResult<String> {
+    let root = state.data_root.clone();
+    let path = tauri::async_runtime::spawn_blocking(move || service::merged_audio(&root, &id))
+        .await
+        .map_err(|e| AppError::Audio(format!("merged_audio join: {e}")))??;
+    Ok(path.to_string_lossy().to_string())
+}
+
+/// Открывает папку встречи в файловом менеджере (выделяя сводную запись,
+/// если она есть). Возвращает путь к папке — фронт покажет его, если
+/// файловый менеджер открыть не удалось.
+#[tauri::command]
+pub fn open_meeting_folder(app: AppHandle, state: tauri::State<AppState>, id: String) -> AppResult<String> {
+    use tauri_plugin_opener::OpenerExt;
+    let dir = service::meeting_dir(&state.data_root, &id);
+    if id.is_empty() || id.contains(['/', '\\']) || id.contains("..") || !dir.is_dir() {
+        return Err(AppError::NotFound(format!("папка встречи {id}")));
+    }
+    let shown = dir.to_string_lossy().to_string();
+    let merged = dir.join(service::MERGED_FILE);
+    let res = if merged.exists() {
+        app.opener().reveal_item_in_dir(&merged)
+    } else {
+        app.opener().open_path(shown.clone(), None::<&str>)
+    };
+    if let Err(e) = res {
+        // Запасной путь: открыть саму папку (без выделения файла).
+        app.opener()
+            .open_path(shown.clone(), None::<&str>)
+            .map_err(|e2| AppError::InvalidState(format!("не удалось открыть папку: {e}; {e2}")))?;
+    }
+    Ok(shown)
 }
 
 // ── Аудио-редактор (вырезание фрагментов) ───────────────────────────────────
