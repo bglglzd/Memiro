@@ -28,6 +28,34 @@ export function formatBytes(n: number): string {
   return `${Math.max(1, Math.round(n / 1e6))} МБ`;
 }
 
+/// Идущие загрузки (id → процент). Живут вне компонента: раздел настроек можно
+/// закрыть и открыть снова, а загрузка продолжается и там же закончится.
+const downloads = new Map<string, number>();
+let failure = "";
+const watchers = new Set<() => void>();
+const changed = () => watchers.forEach((f) => f());
+
+async function download(id: string): Promise<void> {
+  if (downloads.has(id)) return;
+  failure = "";
+  downloads.set(id, 0);
+  changed();
+  const un = await listen<{ id: string; percent: number }>("model-download-progress", (e) => {
+    if (e.payload.id !== id || !downloads.has(id)) return;
+    downloads.set(id, e.payload.percent);
+    changed();
+  }).catch(() => () => {});
+  try {
+    await api.downloadModel(id);
+  } catch (e) {
+    failure = String(e);
+  } finally {
+    un();
+    downloads.delete(id);
+    changed();
+  }
+}
+
 interface Props {
   /// Выбранная модель распознавания.
   selected: string;
@@ -38,40 +66,27 @@ interface Props {
 /// Модели качаются один раз и дальше работают офлайн.
 export function ModelsManager({ selected, onSelect }: Props) {
   const [status, setStatus] = useState<ModelInfo[] | null>(null);
-  const [progress, setProgress] = useState<Record<string, number>>({});
+  const [, redraw] = useState(0);
   const [error, setError] = useState("");
 
   const reload = () => api.modelsStatus().then(setStatus).catch(() => setStatus(null));
 
   useEffect(() => {
     void reload();
-    const un = listen<{ id: string; percent: number }>("model-download-progress", (e) =>
-      setProgress((p) => ({ ...p, [e.payload.id]: e.payload.percent })),
-    );
+    let running = downloads.size;
+    const on = () => {
+      redraw((n) => n + 1);
+      // Загрузка закончилась — обновляем, что скачано.
+      if (downloads.size < running) void reload();
+      running = downloads.size;
+    };
+    watchers.add(on);
     return () => {
-      un.then((f) => f()).catch(() => {});
+      watchers.delete(on);
     };
   }, []);
 
   const info = (id: string) => status?.find((m) => m.id === id);
-  const downloading = (id: string) => progress[id] !== undefined;
-
-  const download = async (id: string) => {
-    setError("");
-    setProgress((p) => ({ ...p, [id]: 0 }));
-    try {
-      await api.downloadModel(id);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setProgress((p) => {
-        const n = { ...p };
-        delete n[id];
-        return n;
-      });
-      void reload();
-    }
-  };
 
   const remove = async (id: string) => {
     setError("");
@@ -85,13 +100,14 @@ export function ModelsManager({ selected, onSelect }: Props) {
 
   const action = (id: string, canDelete: boolean) => {
     const m = info(id);
-    if (downloading(id)) {
+    const percent = downloads.get(id);
+    if (percent !== undefined) {
       return (
         <span className="model-progress">
           <span className="mini-bar" aria-hidden="true">
-            <i style={{ width: `${progress[id]}%` }} />
+            <i style={{ width: `${percent}%` }} />
           </span>
-          {Math.round(progress[id])}%
+          {Math.round(percent)}%
         </span>
       );
     }
@@ -109,7 +125,7 @@ export function ModelsManager({ selected, onSelect }: Props) {
       );
     }
     return (
-      <button type="button" className="btn" onClick={() => download(id)}>
+      <button type="button" className="btn" onClick={() => void download(id)}>
         Скачать, {formatBytes(m.bytes)}
       </button>
     );
@@ -148,7 +164,7 @@ export function ModelsManager({ selected, onSelect }: Props) {
       <Cell title="Разделение голосов" sub="Нужно, чтобы понимать, кто говорит. 33 МБ">
         {voices && action("voices", false)}
       </Cell>
-      {error && <div className="cell bad">{error}</div>}
+      {(error || failure) && <div className="cell bad">{error || failure}</div>}
     </Group>
   );
 }

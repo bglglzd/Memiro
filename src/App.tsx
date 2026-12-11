@@ -493,7 +493,8 @@ export default function App() {
         settings={settingsTab}
         onSettings={(tab) => {
           setSettingsTab(tab);
-          if (tab !== "rec" || settingsTab) setNavOpen(false);
+          // Узкое окно: выбор раздела закрывает панель, «Настройки» и «Встречи» — нет.
+          if (tab && settingsTab) setNavOpen(false);
         }}
       />
       {navOpen && (
@@ -502,9 +503,10 @@ export default function App() {
 
       <main className="content">
         {isMac && <div className="mac-drag" data-tauri-drag-region />}
-        {settingsTab ? (
-          <SettingsPage tab={settingsTab} onClose={() => setSettingsTab(null)} />
-        ) : recording ? (
+        {settingsTab && <SettingsPage tab={settingsTab} onClose={() => setSettingsTab(null)} />}
+        {/* За настройками экран не размонтируется: черновики правок целы. */}
+        <div className="screen" hidden={!!settingsTab}>
+        {recording ? (
           <RecordingMonitor
             levels={levels}
             solo={solo}
@@ -545,6 +547,7 @@ export default function App() {
             </p>
           </div>
         )}
+        </div>
       </main>
 
       <div className="toast-stack">

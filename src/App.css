@@ -231,6 +231,12 @@ time {
   min-height: 0;
   position: relative;
 }
+.screen {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
 .mac-drag,
 .nav-toggle {
   display: none;

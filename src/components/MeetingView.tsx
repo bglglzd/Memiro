@@ -34,7 +34,7 @@ import { clock, stripMarkdown, transcriptToPlain } from "../export";
 import { longDate } from "../library";
 import { humanDuration } from "../util";
 import { WAVE_BUCKETS } from "../waveform";
-import type { WaveSource } from "../waveform";
+import type { WaveSource, WaveTrack } from "../waveform";
 import { mergeSpeakers, newSpeakerId, reassignSegment, renumberSpeakers } from "../speakers";
 import { REPORT_META, REPORTS_EVENT } from "../reports";
 import { applyPolicy } from "../profanity";
@@ -428,7 +428,10 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved, co
   useEffect(() => {
     let alive = true;
     setWave(null);
-    const peaks = async (track: TrackFile) => (await api.waveform(meeting.id, track, WAVE_BUCKETS)).peaks;
+    const peaks = async (track: TrackFile): Promise<WaveTrack> => {
+      const w = await api.waveform(meeting.id, track, WAVE_BUCKETS);
+      return { peaks: w.peaks, secs: w.duration_secs };
+    };
     (async () => {
       try {
         if (isImported) {

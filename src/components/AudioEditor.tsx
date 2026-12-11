@@ -387,7 +387,8 @@ export function AudioEditor({ meeting, onClose, onApplied }: Props) {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
-      if (pending) return;
+      // Редактор открыт, но за ним настройки: клавиши не его.
+      if (pending || stageRef.current?.closest("[hidden]")) return;
       if (e.code === "Space") {
         // Пробел — штатная активация кнопки под фокусом; не отбираем её.
         if (el?.tagName === "BUTTON") return;
