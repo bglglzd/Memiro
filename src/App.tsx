@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "./api";
-import { getSettings } from "./settings";
+import { getSettings, isAiConfigured } from "./settings";
 import { resolveProcesses } from "./autorecord";
+import { pickNewRecordings, speakerPref, tidyTargets } from "./autotranscribe";
 import type { Collection, Meeting, TranscribeState, TrackLevels } from "./types";
 import { getLabels, setLabels } from "./labels";
 import { Sidebar } from "./components/Sidebar";
@@ -15,7 +16,7 @@ import { findUpdate, UPDATE_INTERVAL_MS } from "./updater";
 import type { UpdateInfo } from "./updater";
 import { UpdateDialog } from "./components/UpdateDialog";
 import type { MeetingPatch } from "./components/MeetingEditDialog";
-import { runAutoAi, runAutoCorrect } from "./aiauto";
+import { runAutoAi, runAutoCorrect, titleIsAuto } from "./aiauto";
 import { AI_MODEL_EVENT, syncServerModel } from "./aimodel";
 import type { AiModelChange } from "./aimodel";
 import { useAppMenu } from "./appmenu";
@@ -53,6 +54,8 @@ export default function App() {
   );
   // Состояние расшифровок по id — живёт на уровне приложения.
   const [trans, setTrans] = useState<Record<string, TranscribeState>>({});
+  const transRef = useRef(trans);
+  transRef.current = trans;
 
   const refresh = useCallback(async () => {
     setMeetings(await api.listMeetings());
@@ -208,14 +211,6 @@ export default function App() {
     return () => clearInterval(id);
   }, [recording, paused]);
 
-  // События старта/стопа по горячей клавише / трею.
-  useEffect(() => {
-    const un = listen("recording-changed", () => refresh());
-    return () => {
-      un.then((f) => f());
-    };
-  }, [refresh]);
-
   // Прогресс расшифровки из бэкенда. mic → 0–50%, system → 50–100%.
   useEffect(() => {
     const un = listen<ProgressEvent>("transcribe-progress", (e) => {
@@ -260,6 +255,80 @@ export default function App() {
     [refresh],
   );
 
+  // Расшифровка сразу после остановки записи (кнопка, горячая клавиша, трей,
+  // авто-стоп): по очереди, затем сводная запись в папке встречи.
+  const sessionStart = useRef(Date.now() - 5000);
+  const autoStarted = useRef(new Set<string>());
+  const autoBusy = useRef(false);
+  const transcribeNewRecordings = useCallback(async () => {
+    const s = getSettings();
+    // Распознавание на сервере отправляет звук — только по явному нажатию.
+    if (s.autoTranscribe === false || s.whisper.engine === "server" || autoBusy.current) return;
+    autoBusy.current = true;
+    try {
+      for (;;) {
+        const next = pickNewRecordings(await api.listMeetings(), sessionStart.current, autoStarted.current)[0];
+        if (!next) break;
+        autoStarted.current.add(next.id);
+        if (transRef.current[next.id]?.running) continue;
+        const isSolo = localStorage.getItem(`3uxo.solo.${next.id}`) === "1";
+        await startTranscription(next.id, isSolo ? 1 : speakerPref(next.id), isSolo);
+        void api.mergedAudio(next.id).catch(() => {});
+      }
+    } catch {
+      /* список недоступен — пользователь запустит расшифровку вручную */
+    } finally {
+      autoBusy.current = false;
+    }
+  }, [startTranscription]);
+
+  // События старта/стопа по горячей клавише / трею.
+  useEffect(() => {
+    const un = listen<boolean>("recording-changed", (e) => {
+      void refresh();
+      if (e.payload === false) void transcribeNewRecordings();
+    });
+    return () => {
+      un.then((f) => f());
+    };
+  }, [refresh, transcribeNewRecordings]);
+
+  // «Привести в порядок»: старые записи без расшифровки — расшифровать (после
+  // этого ИИ сам даст название и итоги), расшифрованные без названия — назвать.
+  const [tidyBusy, setTidyBusy] = useState(false);
+  const tidy = tidyTargets(meetings, titleIsAuto);
+  const canName = isAiConfigured(getSettings()) && getSettings().aiAuto.title;
+  // Распознавание на сервере отправляет звук: пачкой старые записи не шлём —
+  // только по одной, кнопкой во встрече.
+  const tidyLocal = getSettings().whisper.engine !== "server";
+  const runTidy = useCallback(async () => {
+    if (tidyBusy) return;
+    setTidyBusy(true);
+    try {
+      const t = tidyTargets(await api.listMeetings(), titleIsAuto);
+      if (canName) {
+        for (const m of t.name) {
+          if (await runAutoAi(m)) await refresh();
+        }
+      }
+      for (const m of tidyLocal ? t.transcribe : []) {
+        // Встречу могли уже расшифровать вручную, пока шла очередь.
+        if (transRef.current[m.id]?.running) continue;
+        const fresh = await api.getMeeting(m.id).catch(() => null);
+        if (!fresh || fresh.status !== "recorded") continue;
+        autoStarted.current.add(m.id);
+        const isSolo = localStorage.getItem(`3uxo.solo.${m.id}`) === "1";
+        await startTranscription(m.id, isSolo ? 1 : speakerPref(m.id), isSolo);
+        void api.mergedAudio(m.id).catch(() => {});
+      }
+    } catch (e) {
+      setListNote({ text: `Не удалось привести записи в порядок: ${String(e)}`, warn: true });
+    } finally {
+      setTidyBusy(false);
+      await refresh().catch(() => {});
+    }
+  }, [tidyBusy, canName, tidyLocal, refresh, startTranscription]);
+
   const handleStart = async () => {
     try {
       const id = await api.startRecording();
@@ -281,6 +350,7 @@ export default function App() {
       setRecording(false);
       setPaused(false);
       if (m?.id) setSelectedId(m.id);
+      void transcribeNewRecordings();
     } catch (error) {
       setListNote({ text: `Не удалось сохранить запись: ${String(error)}`, warn: true });
     } finally {
@@ -399,6 +469,7 @@ export default function App() {
           setNavOpen(false);
         }}
         onDelete={handleDelete}
+        tidy={{ transcribe: tidyLocal ? tidy.transcribe.length : 0, name: canName ? tidy.name.length : 0, busy: tidyBusy, onRun: () => void runTidy() }}
         onEdit={handleEdit}
         collections={collections}
         onCreateFolder={(name) => listAction(() => api.createCollection(name), "Не удалось создать папку")}

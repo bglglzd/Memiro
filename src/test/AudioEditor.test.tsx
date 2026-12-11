@@ -14,6 +14,7 @@ const peaks = Array.from({ length: 60 }, (_, i) =>
 const backend = vi.hoisted(() => ({ hasOriginal: false }));
 
 vi.mock("../api", () => ({
+  releaseUrl: vi.fn(),
   api: {
     audioEditState: vi.fn(async () => ({
       tracks: ["mic.wav", "system.wav"],

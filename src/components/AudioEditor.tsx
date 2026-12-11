@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Meeting, TrackFile, Waveform } from "../types";
-import { api } from "../api";
+import { api, releaseUrl } from "../api";
 import { clock } from "../export";
 import { getLabels, nameForSpeaker } from "../labels";
 import {
@@ -229,6 +229,7 @@ export function AudioEditor({ meeting, onClose, onApplied }: Props) {
   // Загрузка состояния редактора: дорожки, карты громкости, ссылки на аудио.
   useEffect(() => {
     let alive = true;
+    const objectUrls: string[] = [];
     setLoading(true);
     (async () => {
       try {
@@ -242,7 +243,11 @@ export function AudioEditor({ meeting, onClose, onApplied }: Props) {
               [
                 t,
                 await api.waveform(meeting.id, t, BUCKETS),
-                await api.trackUrl(meeting.id, t, version || undefined),
+                await api.trackUrl(meeting.id, t, version || undefined).then((url) => {
+                  if (alive) objectUrls.push(url);
+                  else releaseUrl(url);
+                  return url;
+                }),
               ] as const,
           ),
         );
@@ -265,6 +270,7 @@ export function AudioEditor({ meeting, onClose, onApplied }: Props) {
     })();
     return () => {
       alive = false;
+      objectUrls.forEach(releaseUrl);
     };
   }, [meeting.id, version]);
 

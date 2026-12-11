@@ -521,8 +521,18 @@ pub fn toggle_recording_state<R: tauri::Runtime>(app: &tauri::AppHandle<R>, stat
     }
 }
 
-/// Язык распознавания — всегда русский.
+/// Язык распознавания по умолчанию — русский.
 const RU: &str = "ru";
+
+/// Язык встречи: весь разговор на одном языке — русском (по умолчанию) или
+/// английском. Других языков нет: смешанный режим давал «перевод» русской
+/// речи на английский (до v0.14.1).
+fn meeting_language(requested: Option<&str>) -> &'static str {
+    match requested.map(|l| l.trim().to_lowercase()) {
+        Some(l) if l == "en" => "en",
+        _ => RU,
+    }
+}
 
 // Асинхронная: тяжёлая работа (загрузка модели + whisper) уходит с главного
 // потока, поэтому окно не зависает и можно ходить по другим встречам.
@@ -544,10 +554,11 @@ pub async fn transcribe(
     // расшифровке), а не собеседников.
     total_voices: Option<bool>,
 ) -> AppResult<Transcript> {
-    // Распознавание только на русском (с v0.14.1): английского в разговоре
-    // не бывает, а Parakeet/Whisper иначе выдают английский перевод речи.
-    options.language = Some(RU.into());
-    options.languages = Some(vec![RU.into()]);
+    // Один язык на всю встречу (русский или английский): Parakeet/Whisper
+    // без жёсткого языка выдают перевод речи вместо текста.
+    let lang = meeting_language(options.language.as_deref());
+    options.language = Some(lang.into());
+    options.languages = Some(vec![lang.into()]);
     let _ = &total_voices; // нужен только с фичей diarize
     // Импортированная встреча — одна дорожка audio.wav; записанная — mic+system.
     let imported = state.repo.lock().unwrap().get(&id)?.source == "imported";
@@ -1334,8 +1345,9 @@ pub async fn recognize_range(
     languages: Option<Vec<String>>,
 ) -> AppResult<Vec<uxo_core::transcript::Segment>> {
     let data_root = state.data_root.clone();
-    let _ = (language, languages);
-    let (language, allowed) = (Some(RU.to_string()), vec![RU.to_string()]);
+    let _ = languages;
+    let lang = meeting_language(language.as_deref());
+    let (language, allowed) = (Some(lang.to_string()), vec![lang.to_string()]);
     tauri::async_runtime::spawn_blocking(move || recognize_range_blocking(&data_root, &id, start, end, language, allowed))
         .await
         .map_err(|e| AppError::Audio(format!("recognize join: {e}")))?
@@ -1782,9 +1794,50 @@ pub fn export_audio(
     track_file: String,
     dest: String,
 ) -> AppResult<()> {
-    let src = service::track_path(&state.data_root, &id, &track_file)?;
+    let src = if track_file == service::MERGED_FILE {
+        service::merged_audio(&state.data_root, &id)?
+    } else {
+        service::track_path(&state.data_root, &id, &track_file)?
+    };
     std::fs::copy(&src, &dest)?;
     Ok(())
+}
+
+/// Сводная запись разговора («Я» + «Собеседник» на одной дорожке): путь к
+/// `merged.wav` (создаётся при первом запросе и после правок аудио).
+#[tauri::command]
+pub async fn merged_audio(state: tauri::State<'_, AppState>, id: String) -> AppResult<String> {
+    let root = state.data_root.clone();
+    let path = tauri::async_runtime::spawn_blocking(move || service::merged_audio(&root, &id))
+        .await
+        .map_err(|e| AppError::Audio(format!("merged_audio join: {e}")))??;
+    Ok(path.to_string_lossy().to_string())
+}
+
+/// Открывает папку встречи в файловом менеджере (выделяя сводную запись,
+/// если она есть). Возвращает путь к папке — фронт покажет его, если
+/// файловый менеджер открыть не удалось.
+#[tauri::command]
+pub fn open_meeting_folder(app: AppHandle, state: tauri::State<AppState>, id: String) -> AppResult<String> {
+    use tauri_plugin_opener::OpenerExt;
+    let dir = service::meeting_dir(&state.data_root, &id);
+    if id.is_empty() || id.contains(['/', '\\']) || id.contains("..") || !dir.is_dir() {
+        return Err(AppError::NotFound(format!("папка встречи {id}")));
+    }
+    let shown = dir.to_string_lossy().to_string();
+    let merged = dir.join(service::MERGED_FILE);
+    let res = if merged.exists() {
+        app.opener().reveal_item_in_dir(&merged)
+    } else {
+        app.opener().open_path(shown.clone(), None::<&str>)
+    };
+    if let Err(e) = res {
+        // Запасной путь: открыть саму папку (без выделения файла).
+        app.opener()
+            .open_path(shown.clone(), None::<&str>)
+            .map_err(|e2| AppError::InvalidState(format!("не удалось открыть папку: {e}; {e2}")))?;
+    }
+    Ok(shown)
 }
 
 // ── Аудио-редактор (вырезание фрагментов) ───────────────────────────────────

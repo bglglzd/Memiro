@@ -202,7 +202,33 @@ impl WhisperTranscriber {
         self.transcribe_audio(samples, DEFAULT_WINDOW_SECS, &|_, _| {}, Some(&fast))
     }
 
+    /// Распознаёт только участки с речью: длинная тишина (ваша дорожка, пока
+    /// говорит собеседник) вырезается до распознавания, времена реплик
+    /// возвращаются к исходной записи. На часовом звонке это в разы меньше
+    /// работы для Whisper.
     fn transcribe_audio(
+        &self,
+        audio: &[f32],
+        window_secs: usize,
+        on_progress: &dyn Fn(usize, usize),
+        fast: Option<&FastMode>,
+    ) -> AppResult<(Vec<Segment>, Option<f32>)> {
+        let sr = SAMPLE_RATE;
+        let compact = crate::audio::compact_speech(audio, sr, sr / 2, 2 * sr, sr / 2);
+        if compact.samples.is_empty() {
+            on_progress(1, 1);
+            return Ok((Vec::new(), None));
+        }
+        let (mut segments, prob) = self.transcribe_windows(&compact.samples, window_secs, on_progress, fast)?;
+        for s in &mut segments {
+            let (a, b) = compact.span_to_original(s.start_secs, s.end_secs, sr);
+            s.start_secs = a;
+            s.end_secs = b;
+        }
+        Ok((segments, prob))
+    }
+
+    fn transcribe_windows(
         &self,
         audio: &[f32],
         window_secs: usize,
@@ -227,11 +253,13 @@ impl WhisperTranscriber {
             .unwrap_or(4)
             .clamp(1, 8) as std::os::raw::c_int;
 
+        // Одно состояние на всю дорожку: на видеокарте его создание дорогое,
+        // а `full` сам сбрасывает его перед каждым окном.
+        let mut state = ctx
+            .create_state()
+            .map_err(|e| AppError::Audio(format!("whisper: create_state: {e}")))?;
         for (i, &(from, to)) in chunks.iter().enumerate() {
             let chunk = &audio[from..to];
-            let mut state = ctx
-                .create_state()
-                .map_err(|e| AppError::Audio(format!("whisper: create_state: {e}")))?;
 
             // Beam search заметно точнее жадного декодирования (меньше пропусков
             // и искажённых слов); у turbo-моделей декодер лёгкий, цена небольшая.

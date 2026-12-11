@@ -4,3 +4,7 @@
 # доходит до наших бинарей (Memiro, тесты) — задаём его для всего workspace.
 [target.'cfg(target_os = "macos")']
 rustflags = ["-C", "link-arg=-Wl,-rpath,/usr/lib/swift"]
+
+[env]
+# Release packages must also run on CPUs other than the build host.
+GGML_NATIVE = "OFF"

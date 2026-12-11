@@ -120,7 +120,7 @@ try {
   assert.ok(meeting && meeting.source === "imported");
   assert.equal(meeting.duration_secs, Math.floor(provenance.duration_seconds));
   check("real decoder import and SQLite library persistence", { source: meeting.source, duration_secs: meeting.duration_secs });
-  await page.locator("select.speaker-count").selectOption("1");
+  await page.locator("select.speaker-count:not(.meeting-lang)").selectOption("1");
   const started = Date.now();
   await page.getByRole("button", { name: "Расшифровать", exact: true }).click();
   await page.getByRole("button", { name: "Расшифровать заново", exact: true }).waitFor({ timeout: 20 * 60 * 1000 });

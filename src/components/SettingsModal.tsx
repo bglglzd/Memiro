@@ -200,6 +200,20 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
             </div>
             <div className="row-switch">
               <div>
+                <div className="row-switch-title">Расшифровывать сразу после записи</div>
+                <div className="hint">
+                  Как только запись остановлена, Memiro сам расшифровывает её,
+                  а затем (если подключён ИИ) даёт встрече название и итоги.
+                </div>
+              </div>
+              <Switch
+                on={s.autoTranscribe !== false}
+                onChange={(v) => setS({ ...s, autoTranscribe: v })}
+                label="Расшифровывать сразу после записи"
+              />
+            </div>
+            <div className="row-switch">
+              <div>
                 <div className="row-switch-title">Уведомления о записи</div>
                 <div className="hint">
                   Системные уведомления о начале и конце записи — удобно, когда

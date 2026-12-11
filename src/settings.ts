@@ -28,6 +28,7 @@ const DEFAULTS: AppSettings = {
   aiAuto: { title: true, summary: true, followModel: true, correct: false },
   notifications: !isMac,
   profanity: "censor",
+  autoTranscribe: true,
 };
 
 export function getSettings(): AppSettings {
@@ -57,6 +58,7 @@ export function getSettings(): AppSettings {
         notifications:
           typeof parsed.notifications === "boolean" ? parsed.notifications : DEFAULTS.notifications,
         profanity: parsed.profanity === "verbatim" ? "verbatim" : "censor",
+        autoTranscribe: parsed.autoTranscribe !== false,
       };
     }
   } catch {

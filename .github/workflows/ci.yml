@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.99.1 # new build-dir layout (1.100+) breaks ort-sys copy-dylibs
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
       # Ядро без GUI и тяжёлых фич: модель, хранилище, аудио, расшифровка, ИИ.
       - name: Audit locked dependencies
@@ -60,7 +60,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.99.1 # new build-dir layout (1.100+) breaks ort-sys copy-dylibs
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
       # Whisper.cpp (whisper-rs) собирается через bindgen — нужен libclang.
       - name: Install LLVM (libclang for whisper-rs)
@@ -131,7 +131,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.99.1 # new build-dir layout (1.100+) breaks ort-sys copy-dylibs
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
       - name: ONNX tests (unit + e2e on real models)
         run: |
@@ -162,7 +162,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.99.1 # new build-dir layout (1.100+) breaks ort-sys copy-dylibs
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
       # screencapturekit → apple-metal собирает Swift-мост под SDK macOS 26
       # (MTLTensor и др.): нужен самый свежий Xcode на раннере. Минимальная

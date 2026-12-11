@@ -61,7 +61,7 @@ Memiro stores recordings on your machine. Speech recognition and speaker separat
 
 ### Ubuntu (amd64)
 
-Download and extract the **Memiro-Ubuntu-amd64** artifact from a successful [Ubuntu package build](https://github.com/bglglzd/Memiro/actions/workflows/ubuntu.yml). Install the package with `sudo apt install ./<filename>.deb`. This build supports audio file import and CPU Whisper transcription. Live capture, speaker diarization and Parakeet are unavailable.
+Download and extract the **Memiro-Ubuntu-amd64** artifact from a successful [Ubuntu package build](https://github.com/bglglzd/Memiro/actions/workflows/ubuntu.yml). Install the package with `sudo apt install ./<filename>.deb`. This build supports microphone and system-audio recording through PipeWire (requires pw-record from pipewire-bin), audio file import, transcription with Parakeet or Whisper (Whisper uses the GPU through Vulkan when available) and speaker diarization.
 
 ### First launch on macOS
 

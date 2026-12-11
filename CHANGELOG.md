@@ -5,10 +5,20 @@ installers for every version are on [GitHub Releases](https://github.com/bglglzd
 
 ## Unreleased
 
+### Added
+- **The whole conversation in one file.** Every recorded meeting now has a combined track — you and the other side together, levels matched, no clipping (`merged.wav` in the meeting folder). The player plays it, and «⬇ Весь разговор» saves it; your and the other side's tracks can still be downloaded separately.
+- **Open the meeting folder** («📂 Папка»): your track, the other side's track, the whole conversation and the transcript in one place.
+- **Transcription starts by itself** when a recording stops (button, hotkey, tray or auto-stop), followed by the AI title and summary when AI is connected. Switch: Settings → Recording.
+- **Tidy up old recordings.** When older meetings have no transcript or still have the default title, a note above the list offers «Расшифровать и назвать»: they are transcribed one by one and named by content. Titles you set yourself are never changed.
+- **English meetings.** Each meeting is recognised in one language — Russian (default) or English, chosen next to «Расшифровать».
+- **Recording on Ubuntu** through PipeWire (microphone + system sound).
+
 ### Changed
+- **Much faster recognition.** Long silences (your track while the other side talks, pauses) are skipped before recognition, and the Ubuntu build uses the graphics card (Vulkan) and includes voice separation and Parakeet.
 - Windows CI adds an installed-app import, local transcription and four-format export acceptance harness with synthetic audio. Documentation matches the current Russian-only recognition and the optional audio-upload boundary of server recognition.
 
 ### Fixed
+- **No sound when playing a recording on Ubuntu.** The Linux web view cannot stream audio from the app's internal file links; recordings are now loaded for playback directly.
 - Recording stop waits for both capture workers even after a worker panic. Available tracks are saved with capture warnings retained, and startup recovery preserves finished audio when a database insert or track rename was interrupted.
 - Recording controls refresh after failed actions and show errors. A failed resume preserves the paused recording; a manual stop suppresses automatic restart until the call detector observes the call end. Automatic start cannot toggle an already-started manual recording off.
 - Automatic stop rechecks the recording ID before stopping or discarding a clip. WAV assembly writes a temporary file before promoting the completed track; recovery preserves final audio instead of rebuilding it from leftover suffix parts.

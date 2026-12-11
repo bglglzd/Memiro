@@ -303,6 +303,95 @@ pub fn concat_wavs(parts: &[PathBuf], dst: &Path) -> AppResult<()> {
     Ok(())
 }
 
+/// Участки речи, склеенные без длинной тишины: распознаём только их.
+/// `map` — куски `(начало в склейке, начало в оригинале, длина)` в сэмплах.
+pub struct Compacted {
+    pub samples: Vec<f32>,
+    pub map: Vec<(usize, usize, usize)>,
+}
+
+impl Compacted {
+    /// Время в склейке (с) → время в исходной записи (с). Внутри вставленной
+    /// паузы — конец предыдущего куска.
+    pub fn to_original(&self, secs: f64, rate: usize) -> f64 {
+        let pos = (secs.max(0.0) * rate as f64) as usize;
+        let mut best = 0.0;
+        for &(c, o, len) in &self.map {
+            if pos < c {
+                break;
+            }
+            best = (o + (pos - c).min(len)) as f64 / rate as f64;
+        }
+        best
+    }
+}
+
+impl Compacted {
+    /// Реплика из склейки → время в исходной записи. Если реплика задела
+    /// несколько кусков (Whisper склеил фразы через стык), она относится к
+    /// куску, где её больше всего, и не растягивается на вырезанную тишину.
+    pub fn span_to_original(&self, start: f64, end: f64, rate: usize) -> (f64, f64) {
+        let (a, b) = ((start.max(0.0) * rate as f64) as usize, (end.max(start).max(0.0) * rate as f64) as usize);
+        let mut best: Option<(usize, usize)> = None;
+        for (k, &(c, _, len)) in self.map.iter().enumerate() {
+            let ov = b.min(c + len).saturating_sub(a.max(c));
+            if best.map_or(true, |(_, o)| ov > o) {
+                best = Some((k, ov));
+            }
+        }
+        let Some((k, ov)) = best else { return (start, end) };
+        if ov == 0 {
+            // Реплика целиком в стыке тишины или нулевой длины: ни с одним
+            // куском не пересекается — по ближайшему предыдущему куску.
+            let a = self.to_original(start, rate);
+            return (a, self.to_original(end, rate).max(a));
+        }
+        let (c, o, len) = self.map[k];
+        let clamp = |p: usize| (o + p.clamp(c, c + len) - c) as f64 / rate as f64;
+        (clamp(a), clamp(b.max(a)))
+    }
+}
+
+/// Убирает длинную тишину: кадры по 30 мс громче порога — речь; к ним
+/// добавляется `pad` с каждой стороны, паузы короче `max_gap` остаются
+/// внутри куска; куски склеиваются через `joint` тишины. Порог — по шуму
+/// дорожки (×3), но не выше 0.01 RMS (ниже — реплики и так отбрасываются
+/// как галлюцинации) и не ниже 0.004. Если речи почти нет — пустая склейка.
+pub fn compact_speech(samples: &[f32], rate: usize, pad: usize, max_gap: usize, joint: usize) -> Compacted {
+    let frame = (rate * 3 / 100).max(1);
+    let levels: Vec<f32> = samples
+        .chunks(frame)
+        .map(|c| (c.iter().map(|v| v * v).sum::<f32>() / c.len() as f32).sqrt())
+        .collect();
+    let mut sorted = levels.clone();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let floor = sorted.get(sorted.len() / 10).copied().unwrap_or(0.0);
+    let th = (floor * 3.0).clamp(0.004, 0.01);
+    // Интервалы речи в сэмплах с полями и слиянием коротких пауз.
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    for (i, &l) in levels.iter().enumerate() {
+        if l < th {
+            continue;
+        }
+        let a = (i * frame).saturating_sub(pad);
+        let b = ((i + 1) * frame + pad).min(samples.len());
+        match spans.last_mut() {
+            Some(last) if a <= last.1 + max_gap => last.1 = last.1.max(b),
+            _ => spans.push((a, b)),
+        }
+    }
+    let mut out = Vec::with_capacity(spans.iter().map(|s| s.1 - s.0 + joint).sum());
+    let mut map = Vec::with_capacity(spans.len());
+    for (a, b) in spans {
+        if !out.is_empty() {
+            out.extend(std::iter::repeat(0.0).take(joint));
+        }
+        map.push((out.len(), a, b - a));
+        out.extend_from_slice(&samples[a..b]);
+    }
+    Compacted { samples: out, map }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -462,5 +551,47 @@ mod tests {
         let dst = dir.path().join("all.wav");
         concat_wavs(&[a, missing], &dst).unwrap();
         assert_eq!(wav_duration_secs(&dst).unwrap(), 2);
+    }
+
+    #[test]
+    fn compact_speech_drops_long_silence_and_maps_times_back() {
+        let rate = 1000;
+        let mut x = vec![0.0f32; 20_000];
+        for v in &mut x[2_000..3_000] { *v = 0.2; }
+        for v in &mut x[3_500..4_000] { *v = 0.2; } // пауза 0.5 с — тот же кусок
+        for v in &mut x[15_000..16_000] { *v = 0.2; }
+        let c = compact_speech(&x, rate, 100, 1_000, 300);
+        assert_eq!(c.map.len(), 2);
+        assert!(c.samples.len() < 5_000, "тишина вырезана: {}", c.samples.len());
+        // Начало второго куска в склейке → своё место в оригинале.
+        let (cs, os, _) = c.map[1];
+        let t = c.to_original(cs as f64 / rate as f64 + 0.5, rate);
+        assert!((t - (os as f64 / rate as f64 + 0.5)).abs() < 1e-9);
+        assert!((os as i64 - 14_900).abs() <= 30, "поле перед речью: {os}");
+        assert!(c.to_original(0.0, rate) >= 1.8);
+    }
+
+    #[test]
+    fn compact_speech_of_silence_is_empty_and_noise_is_kept() {
+        let c = compact_speech(&vec![0.0f32; 16_000], 16_000, 1_600, 16_000, 8_000);
+        assert!(c.samples.is_empty() && c.map.is_empty());
+        let noisy: Vec<f32> = (0..32_000).map(|i| if i % 2 == 0 { 0.05 } else { -0.05 }).collect();
+        let c = compact_speech(&noisy, 16_000, 1_600, 16_000, 8_000);
+        assert_eq!(c.samples.len(), 32_000, "ровный шум не режется");
+    }
+
+    #[test]
+    fn segment_across_a_join_stays_inside_one_speech_span() {
+        let c = Compacted { samples: vec![0.0; 3_000], map: vec![(0, 1_000, 1_000), (1_500, 10_000, 1_500)] };
+        // Реплика 0.8–2.5 с склейки: 0.2 с в первом куске, 1.0 с во втором.
+        let (a, b) = c.span_to_original(0.8, 2.5, 1000);
+        assert_eq!((a, b), (10.0, 11.0));
+        let (a, b) = c.span_to_original(0.1, 0.5, 1000);
+        assert_eq!((a, b), (1.1, 1.5));
+        // В стыке (1.0–1.5 с склейки) и нулевой длины — не в начало записи.
+        let (a, b) = c.span_to_original(1.2, 1.3, 1000);
+        assert_eq!((a, b), (2.0, 2.0));
+        let (a, b) = c.span_to_original(2.0, 2.0, 1000);
+        assert_eq!((a, b), (10.5, 10.5));
     }
 }
