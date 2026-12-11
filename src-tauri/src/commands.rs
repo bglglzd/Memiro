@@ -684,7 +684,7 @@ pub async fn transcribe(
                     match diar {
                         Ok(diar) => assign_speakers(segs, diar),
                         Err(e) => {
-                            diarize_failed(&state.data_root, &e);
+                            diarize_failed(&app, &state.data_root, &e);
                             uxo_core::transcript::single_speaker(segs, "spk0")
                         }
                     }
@@ -783,7 +783,7 @@ pub async fn transcribe(
                             merge_transcripts(room, single_speaker(system_segs, THEM))
                         }
                         Err(e) => {
-                            diarize_failed(&state.data_root, &e);
+                            diarize_failed(&app, &state.data_root, &e);
                             merge_tracks(mic_segs, system_segs)
                         }
                     }
@@ -807,7 +807,7 @@ pub async fn transcribe(
                             merge_transcripts(me, them)
                         }
                         Err(e) => {
-                            diarize_failed(&state.data_root, &e);
+                            diarize_failed(&app, &state.data_root, &e);
                             merge_tracks(mic_segs, system_segs)
                         }
                     }
@@ -1679,8 +1679,12 @@ fn normalize_track(data_root: &Path, id: &str, track: &str) -> AppResult<PathBuf
 /// теряем: текст остаётся с «Я»/«Собеседник», голоса можно разделить позже
 /// повторной расшифровкой.
 #[cfg(feature = "diarize")]
-fn diarize_failed(data_root: &Path, e: &AppError) {
+fn diarize_failed(app: &AppHandle, data_root: &Path, e: &AppError) {
     flog(data_root, &format!("diarize failed, transcript kept without voices: {e}"));
+    let _ = app.emit(
+        "transcribe-warning",
+        "Голоса не разделились — текст сохранён без разделения. Повторите расшифровку позже, чтобы разделить голоса.",
+    );
 }
 
 #[cfg(feature = "diarize")]
@@ -1855,7 +1859,9 @@ pub async fn merged_audio(state: tauri::State<'_, AppState>, id: String) -> AppR
 /// Открывает папку встречи в файловом менеджере (выделяя сводную запись,
 /// если она есть). Возвращает путь к папке — фронт покажет его, если
 /// файловый менеджер открыть не удалось.
-#[tauri::command]
+// `async`: команда не на главном потоке — ожидание файлового менеджера по
+// D-Bus не замораживает окно.
+#[tauri::command(async)]
 pub fn open_meeting_folder(app: AppHandle, state: tauri::State<AppState>, id: String) -> AppResult<String> {
     use tauri_plugin_opener::OpenerExt;
     let dir = service::meeting_dir(&state.data_root, &id);
@@ -1889,7 +1895,12 @@ pub fn open_meeting_folder(app: AppHandle, state: tauri::State<AppState>, id: St
 #[cfg(target_os = "linux")]
 fn show_folder_dbus(dir: &Path) -> Result<(), String> {
     let uri = tauri::Url::from_directory_path(dir).map_err(|_| "путь не абсолютный".to_string())?;
-    let conn = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
+    // Файловый менеджер завис — не ждать 25 с по умолчанию, а уйти к запасному пути.
+    let conn = zbus::blocking::connection::Builder::session()
+        .map_err(|e| e.to_string())?
+        .method_timeout(std::time::Duration::from_secs(3))
+        .build()
+        .map_err(|e| e.to_string())?;
     conn.call_method(
         Some("org.freedesktop.FileManager1"),
         "/org/freedesktop/FileManager1",

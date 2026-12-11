@@ -1,3 +1,5 @@
+import { sanitize } from "./bugreport";
+
 type Level = "info" | "error";
 
 interface Entry {
@@ -34,12 +36,19 @@ export function log(level: Level, msg: string): void {
   if (level === "error") persist(msg);
 }
 
+/// Что из ошибки можно писать на диск: тело ответа ИИ-сервера («HTTP 400:
+/// …») бывает эхом присланного текста встречи — оставляем только код; пути с
+/// именем пользователя, ключи и адреса убирает `sanitize`.
+export function persistable(msg: string): string {
+  return sanitize(msg.replace(/HTTP (\d{3}): [\s\S]*/g, "HTTP $1 (ответ сервера не сохраняется)"));
+}
+
 /// Ошибки дублируются в бэкенд-лог (`3uxo.log`): в памяти они пропадают при
 /// перезапуске, а по логу их можно разобрать потом.
 function persist(msg: string): void {
   if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
   import("@tauri-apps/api/core")
-    .then(({ invoke }) => invoke("log_frontend", { msg }))
+    .then(({ invoke }) => invoke("log_frontend", { msg: persistable(msg) }))
     .catch(() => {});
 }
 

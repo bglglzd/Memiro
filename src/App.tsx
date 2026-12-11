@@ -116,6 +116,10 @@ export default function App() {
     const warn = listen<string>("recording-capture-warning", (e) => {
       setListNote({ text: `Предупреждение захвата: ${e.payload}`, warn: true });
     });
+    // Расшифровка сохранена, но голоса не разделились (нет моделей, сбой).
+    const transcribeWarn = listen<string>("transcribe-warning", (e) => {
+      setListNote({ text: e.payload, warn: true });
+    });
     const error = listen<string>("recording-error", (e) => {
       setListNote({ text: `Ошибка записи: ${e.payload}`, warn: true });
       void refresh().catch(() => {});
@@ -123,6 +127,7 @@ export default function App() {
     return () => {
       warn.then((f) => f());
       error.then((f) => f());
+      transcribeWarn.then((f) => f());
     };
   }, [refresh]);
 

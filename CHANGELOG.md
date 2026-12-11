@@ -18,9 +18,10 @@ installers for every version are on [GitHub Releases](https://github.com/bglglzd
 - Windows CI adds an installed-app import, local transcription and four-format export acceptance harness with synthetic audio. Documentation matches the current Russian-only recognition and the optional audio-upload boundary of server recognition.
 
 ### Fixed
-- **Transcription no longer fails when voice separation cannot run** (for example, its models cannot be downloaded without network): the text is kept with «Я»/«Собеседник», and voices can be separated later by transcribing again.
-- **«📂 Папка» on Linux** opens the folder through the desktop file manager's D-Bus interface, so it also works in sandboxed setups where xdg-open is blocked.
-- Player and other interface errors are now written to the diagnostics log file, so they survive a restart and appear in «Копировать лог».
+- **Transcription no longer fails when voice separation cannot run** (for example, its models cannot be downloaded without network): the text is kept with «Я»/«Собеседник», a notice says so, and voices can be separated later by transcribing again.
+- **«📂 Папка» on Linux** opens the folder through the desktop file manager's D-Bus interface, so it also works in sandboxed setups where xdg-open is blocked; a file manager that does not answer within 3 s no longer freezes the window.
+- Player and other interface errors are now written to the diagnostics log file, so they survive a restart and appear in «Копировать лог». AI server replies are not written there (only the HTTP code), and personal paths, keys and e-mails are removed.
+- ▶ pressed while a recording is still loading waits for both tracks (you and the other side), a Pause during loading is not undone, and ▶ no longer hangs on «Загружаю запись…» when the recording could not be loaded.
 - **No sound when playing a recording on Ubuntu.** The Linux web view cannot stream audio from the app's internal file links; recordings are now loaded for playback directly.
 - Recording stop waits for both capture workers even after a worker panic. Available tracks are saved with capture warnings retained, and startup recovery preserves finished audio when a database insert or track rename was interrupted.
 - Recording controls refresh after failed actions and show errors. A failed resume preserves the paused recording; a manual stop suppresses automatic restart until the call detector observes the call end. Automatic start cannot toggle an already-started manual recording off.
