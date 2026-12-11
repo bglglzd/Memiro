@@ -412,6 +412,16 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
   const startPlayback = () => {
     const mic = micRef.current;
     if (!mic) return;
+    // Своего регулятора громкости у плеера нет — всегда 100 %. На Linux
+    // звуковая система запоминает громкость потока по роли («музыка») и
+    // WebKit переносит её в элемент: однажды попавший туда 0 % глушил бы
+    // каждое следующее воспроизведение.
+    for (const el of [mic, sysRef.current]) {
+      if (!el) continue;
+      if (el.volume !== 1 || el.muted) logError(`audio ${meeting.id}`, `volume ${el.volume}${el.muted ? " muted" : ""} → 1`);
+      el.volume = 1;
+      el.muted = false;
+    }
     void Promise.all([mic.play(), ...(sysUrl && sysRef.current ? [sysRef.current.play()] : [])])
       .then(() => setPlaying(true))
       .catch((e) => {
@@ -451,11 +461,8 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
   const playSample = (start: number, end: number) => {
     stopAtRef.current = end;
     seek(start);
-    const mic = micRef.current;
-    if (!mic) return;
-    void mic.play().catch(() => {});
-    void sysRef.current?.play().catch(() => {});
-    setPlaying(true);
+    if (!micRef.current) return;
+    startPlayback();
   };
 
   const seek = (t: number) => {
