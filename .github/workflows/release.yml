@@ -24,6 +24,12 @@ permissions:
 jobs:
   build-windows:
     runs-on: windows-latest
+    env:
+      # Короткая папка сборки: путь временных файлов Vulkan-шейдеров whisper.cpp
+      # из D:\a\Memiro\Memiro\target доходит до 260 символов, и MSBuild
+      # (FileTracker FTK1011) не может их создать. tauri-action ищет установщики
+      # по CARGO_TARGET_DIR.
+      CARGO_TARGET_DIR: C:\t
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
