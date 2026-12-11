@@ -17,6 +17,9 @@ const MIN_GAIN: f32 = 0.25;
 const MAX_GAIN: f32 = 8.0;
 /// Ниже этого уровня дорожка считается тишиной — её усиление 1.
 const SILENT: f32 = 0.003;
+/// Шум дорожки после усиления не выше этого уровня (≈ −40 dBFS): выключенный
+/// микрофон с ровным шумом комнаты не превращается в шипение под звонком.
+const NOISE_CEIL: f32 = 0.01;
 /// Порог мягкого лимитера: до него сигнал не меняется.
 const KNEE: f32 = 0.9;
 
@@ -42,6 +45,19 @@ pub fn gain_for(level: f32) -> f32 {
     } else {
         (TARGET / level).clamp(MIN_GAIN, MAX_GAIN)
     }
+}
+
+/// Усиление дорожки по её кадрам: к целевому уровню речи, но шум (10-й
+/// перцентиль кадров) не поднимается выше `NOISE_CEIL`; ослаблять — всегда можно.
+pub fn track_gain(frame_rms: &[f32]) -> f32 {
+    let gain = gain_for(speech_level(frame_rms));
+    let mut all = frame_rms.to_vec();
+    all.sort_by(|a, b| a.total_cmp(b));
+    let floor = all.get(all.len() / 10).copied().unwrap_or(0.0);
+    if gain <= 1.0 || floor <= 0.0 {
+        return gain;
+    }
+    gain.min((NOISE_CEIL / floor).max(1.0))
 }
 
 /// Мягкий лимитер: линейно до `KNEE`, выше — плавное насыщение к 1.0.
@@ -145,9 +161,9 @@ fn frame_levels(path: &Path) -> AppResult<Vec<f32>> {
 /// тогда это нормализованная копия `a`. Пишет во временный файл и
 /// переименовывает: оборванная запись не оставит битый `merged.wav`.
 pub fn mix_files(a: &Path, b: Option<&Path>, dst: &Path) -> AppResult<()> {
-    let ga = gain_for(speech_level(&frame_levels(a)?));
+    let ga = track_gain(&frame_levels(a)?);
     let gb = match b {
-        Some(p) => gain_for(speech_level(&frame_levels(p)?)),
+        Some(p) => track_gain(&frame_levels(p)?),
         None => 0.0,
     };
     let tmp = dst.with_extension("wav.part");
@@ -213,6 +229,19 @@ mod tests {
     #[test]
     fn silent_track_keeps_unity_gain() {
         assert_eq!(gain_for(speech_level(&[0.0, 0.001, 0.002])), 1.0);
+    }
+
+    #[test]
+    fn steady_noise_of_a_muted_mic_is_not_raised() {
+        // Выключенный микрофон: ровный шум 0.006 — не ×8, шум ≤ NOISE_CEIL.
+        let noise = vec![0.006f32; 1000];
+        assert!(track_gain(&noise) * 0.006 <= NOISE_CEIL + 1e-6);
+        // Тихая речь в тихой комнате поднимается как раньше.
+        let mut speech = vec![0.0005f32; 600];
+        speech.extend(vec![0.02f32; 400]);
+        assert!(track_gain(&speech) > 4.0);
+        // Громкое ослабляется и при шуме.
+        assert!(track_gain(&vec![0.5f32; 100]) < 0.3);
     }
 
     #[test]

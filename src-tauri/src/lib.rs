@@ -6,6 +6,26 @@ use commands::AppState;
 use uxo_core::recorder::Recorder;
 use uxo_core::storage::Repo;
 
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+struct UnavailableRecorder;
+
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+impl Recorder for UnavailableRecorder {
+    fn start(&self, _: &std::path::Path, _: &std::path::Path) -> uxo_core::error::AppResult<()> {
+        Err(uxo_core::error::AppError::Audio(
+            "Live capture is unavailable on this platform. Import an audio file instead.".into(),
+        ))
+    }
+
+    fn stop(&self) -> uxo_core::error::AppResult<uxo_core::recorder::RecordingResult> {
+        Err(uxo_core::error::AppError::InvalidState("not recording".into()))
+    }
+
+    fn is_recording(&self) -> bool {
+        false
+    }
+}
+
 fn build_recorder() -> Box<dyn Recorder> {
     #[cfg(target_os = "windows")]
     {
@@ -18,6 +38,10 @@ fn build_recorder() -> Box<dyn Recorder> {
     #[cfg(target_os = "linux")]
     {
         Box::new(uxo_core::linux_recorder::LinuxRecorder::new())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        Box::new(UnavailableRecorder)
     }
 }
 

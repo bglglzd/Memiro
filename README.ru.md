@@ -61,7 +61,7 @@ Memiro хранит записи на вашем компьютере. Расп�
 
 ### Ubuntu (amd64)
 
-Скачайте и распакуйте артефакт **Memiro-Ubuntu-amd64** из успешной [сборки для Ubuntu](https://github.com/bglglzd/Memiro/actions/workflows/ubuntu.yml). Установите пакет командой `sudo apt install ./<имя-файла>.deb`. Доступны запись микрофона и системного звука через PipeWire (pw-record из пакета pipewire-bin), импорт аудио и расшифровка Whisper на CPU. Разделение по спикерам и Parakeet в этой сборке недоступны.
+Скачайте и распакуйте артефакт **Memiro-Ubuntu-amd64** из успешной [сборки для Ubuntu](https://github.com/bglglzd/Memiro/actions/workflows/ubuntu.yml). Установите пакет командой `sudo apt install ./<имя-файла>.deb`. Доступны запись микрофона и системного звука через PipeWire (pw-record из пакета pipewire-bin), импорт аудио, расшифровка Parakeet или Whisper (Whisper — на видеокарте через Vulkan, если она есть) и разделение по спикерам.
 
 ### Первый запуск на macOS
 

@@ -100,7 +100,14 @@ impl Recorder for LinuxRecorder {
             .ok_or_else(|| AppError::InvalidState("not recording".into()))?;
         let mic_samples = mic.finish();
         let system_samples = system.finish();
-        let samples = mic_samples?.max(system_samples?);
+        // Сбой одной дорожки не должен терять другую: встреча сохраняется
+        // с тем, что записалось, ошибка — только если не записалось ничего.
+        let samples = match (mic_samples, system_samples) {
+            (Ok(m), Ok(s)) => m.max(s),
+            (Ok(m), Err(e)) => { eprintln!("system track failed: {e}"); m }
+            (Err(e), Ok(s)) => { eprintln!("mic track failed: {e}"); s }
+            (Err(e), Err(_)) => return Err(e),
+        };
         if samples == 0 { return Err(AppError::Audio("PipeWire returned no audio samples".into())); }
         Ok(RecordingResult { duration_secs: samples / 16000 })
     }

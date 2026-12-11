@@ -339,7 +339,13 @@ impl Compacted {
                 best = Some((k, ov));
             }
         }
-        let Some((k, _)) = best else { return (start, end) };
+        let Some((k, ov)) = best else { return (start, end) };
+        if ov == 0 {
+            // Реплика целиком в стыке тишины или нулевой длины: ни с одним
+            // куском не пересекается — по ближайшему предыдущему куску.
+            let a = self.to_original(start, rate);
+            return (a, self.to_original(end, rate).max(a));
+        }
         let (c, o, len) = self.map[k];
         let clamp = |p: usize| (o + p.clamp(c, c + len) - c) as f64 / rate as f64;
         (clamp(a), clamp(b.max(a)))
@@ -582,5 +588,10 @@ mod tests {
         assert_eq!((a, b), (10.0, 11.0));
         let (a, b) = c.span_to_original(0.1, 0.5, 1000);
         assert_eq!((a, b), (1.1, 1.5));
+        // В стыке (1.0–1.5 с склейки) и нулевой длины — не в начало записи.
+        let (a, b) = c.span_to_original(1.2, 1.3, 1000);
+        assert_eq!((a, b), (2.0, 2.0));
+        let (a, b) = c.span_to_original(2.0, 2.0, 1000);
+        assert_eq!((a, b), (10.5, 10.5));
     }
 }

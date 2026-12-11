@@ -298,6 +298,9 @@ export default function App() {
   const [tidyBusy, setTidyBusy] = useState(false);
   const tidy = tidyTargets(meetings, titleIsAuto);
   const canName = isAiConfigured(getSettings()) && getSettings().aiAuto.title;
+  // Распознавание на сервере отправляет звук: пачкой старые записи не шлём —
+  // только по одной, кнопкой во встрече.
+  const tidyLocal = getSettings().whisper.engine !== "server";
   const runTidy = useCallback(async () => {
     if (tidyBusy) return;
     setTidyBusy(true);
@@ -308,7 +311,7 @@ export default function App() {
           if (await runAutoAi(m)) await refresh();
         }
       }
-      for (const m of t.transcribe) {
+      for (const m of tidyLocal ? t.transcribe : []) {
         // Встречу могли уже расшифровать вручную, пока шла очередь.
         if (transRef.current[m.id]?.running) continue;
         const fresh = await api.getMeeting(m.id).catch(() => null);
@@ -324,7 +327,7 @@ export default function App() {
       setTidyBusy(false);
       await refresh().catch(() => {});
     }
-  }, [tidyBusy, canName, refresh, startTranscription]);
+  }, [tidyBusy, canName, tidyLocal, refresh, startTranscription]);
 
   const handleStart = async () => {
     try {
@@ -466,7 +469,7 @@ export default function App() {
           setNavOpen(false);
         }}
         onDelete={handleDelete}
-        tidy={{ transcribe: tidy.transcribe.length, name: canName ? tidy.name.length : 0, busy: tidyBusy, onRun: () => void runTidy() }}
+        tidy={{ transcribe: tidyLocal ? tidy.transcribe.length : 0, name: canName ? tidy.name.length : 0, busy: tidyBusy, onRun: () => void runTidy() }}
         onEdit={handleEdit}
         collections={collections}
         onCreateFolder={(name) => listAction(() => api.createCollection(name), "Не удалось создать папку")}
