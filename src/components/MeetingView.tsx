@@ -412,10 +412,9 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
   const startPlayback = () => {
     const mic = micRef.current;
     if (!mic) return;
-    // Своего регулятора громкости у плеера нет — всегда 100 %. На Linux
-    // звуковая система запоминает громкость потока по роли («музыка») и
-    // WebKit переносит её в элемент: однажды попавший туда 0 % глушил бы
-    // каждое следующее воспроизведение.
+    // Своего регулятора громкости у плеера нет — элемент всегда на 100 %
+    // (если кто-то его приглушил, это видно в логе). Громкость потока в
+    // системном микшере — отдельно, её приложение не трогает.
     for (const el of [mic, sysRef.current]) {
       if (!el) continue;
       if (el.volume !== 1 || el.muted) logError(`audio ${meeting.id}`, `volume ${el.volume}${el.muted ? " muted" : ""} → 1`);
