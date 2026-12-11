@@ -91,20 +91,25 @@ export function AiPanel({ meeting, labels, hasTranscript, reports, onReport, onM
       const d = (e as CustomEvent<AiAutoDetail>).detail;
       if (d.id !== meeting.id) return;
       setAuto(d.busy ? d : null);
-      if (d.error) setError(d.error);
     };
     window.addEventListener(AI_AUTO_EVENT, on);
     return () => window.removeEventListener(AI_AUTO_EVENT, on);
   }, [meeting.id]);
 
+  // Плашка ошибки — вверху вкладки, а кнопки отчётов и вопроса — внизу.
+  const fail = (text: string) => {
+    setError(text);
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  };
+
   const aiCfg = () => {
     const s = getSettings();
     if (!isAiConfigured(s)) {
-      setError("Подключите ИИ в «Настройки → ИИ»: адрес сервера и ключ.");
+      fail("Подключите ИИ в «Настройки → ИИ»: адрес сервера и ключ.");
       return null;
     }
     if (!hasTranscript) {
-      setError("Сначала расшифруйте встречу: ИИ работает с текстом разговора.");
+      fail("Сначала расшифруйте встречу: ИИ работает с текстом разговора.");
       return null;
     }
     setError("");
@@ -121,7 +126,7 @@ export function AiPanel({ meeting, labels, hasTranscript, reports, onReport, onM
       onReport(what, await api.generateReport(meeting.id, what, c, ctx()));
       if (!editRef.current) onKind(what);
     } catch (e) {
-      setError(String(e));
+      fail(String(e));
     } finally {
       setBusy("");
     }
@@ -141,7 +146,7 @@ export function AiPanel({ meeting, labels, hasTranscript, reports, onReport, onM
       );
       onMetaSaved();
     } catch (e) {
-      setError(String(e));
+      fail(String(e));
     } finally {
       setBusy("");
     }
@@ -155,7 +160,7 @@ export function AiPanel({ meeting, labels, hasTranscript, reports, onReport, onM
       setAnswer(await api.askNamed(meeting.id, c, question, ctx()));
       if (scrollRef.current) scrollRef.current.scrollTop = 0;
     } catch (e) {
-      setError(String(e));
+      fail(String(e));
     } finally {
       setBusy("");
     }
@@ -168,7 +173,7 @@ export function AiPanel({ meeting, labels, hasTranscript, reports, onReport, onM
       onReport(kind, draft);
       setEditKind(null);
     } catch (e) {
-      setError(String(e));
+      fail(String(e));
     } finally {
       setSaving(false);
     }

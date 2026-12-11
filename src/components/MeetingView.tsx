@@ -36,7 +36,8 @@ import { humanDuration } from "../util";
 import { WAVE_BUCKETS } from "../waveform";
 import type { WaveSource, WaveTrack } from "../waveform";
 import { mergeSpeakers, newSpeakerId, reassignSegment, renumberSpeakers } from "../speakers";
-import { REPORT_META, REPORTS_EVENT } from "../reports";
+import { AI_AUTO_EVENT, REPORT_META, REPORTS_EVENT } from "../reports";
+import type { AiAutoDetail } from "../reports";
 import { applyPolicy } from "../profanity";
 import { findGaps, insertSegments, newSegmentAfter, newSegmentAt, setSegmentText, speakerNear } from "../transcriptedit";
 import { learnedLabel, learnFromEdit, mergeLearned } from "../learn";
@@ -103,6 +104,7 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved, co
   const menuBtn = useRef<HTMLButtonElement>(null);
   const [details, setDetails] = useState(false);
   const [fixesOpen, setFixesOpen] = useState(false);
+  const [fixesBusy, setFixesBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // Расшифровка прочитана с диска (есть она или нет).
   const [loaded, setLoaded] = useState(false);
@@ -141,6 +143,8 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved, co
   // UI-only placeholders are not part of the file snapshot used for merging.
   const savedAtRender = savedTranscript.current;
   const [error, setError] = useState("");
+  // Ошибка фонового ИИ (название, итоги, исправление текста) — видна на любой вкладке.
+  const [aiError, setAiError] = useState("");
   // Правка расшифровки: черновик живёт отдельно, пишется в файл по «Сохранить».
   const [editing, setEditing] = useState(false);
   // Политика нецензурной лексики: расшифровка хранится дословно, показ,
@@ -235,6 +239,7 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved, co
     setTime(0);
     setPlaying(false);
     setError("");
+    setAiError("");
     setEditing(false);
     setDraft(null);
     setLbls(getLabels(meeting.id));
@@ -284,6 +289,16 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved, co
       un.then((f) => f()).catch(() => {});
       window.removeEventListener(TRANSCRIPT_EVENT, onChanged);
     };
+  }, [meeting.id]);
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<AiAutoDetail>).detail;
+      if (d.id !== meeting.id) return;
+      if (d.error) setAiError(d.error);
+      else if (d.busy) setAiError("");
+    };
+    window.addEventListener(AI_AUTO_EVENT, on);
+    return () => window.removeEventListener(AI_AUTO_EVENT, on);
   }, [meeting.id]);
   const startAiFix = () => {
     setAiFix((a) => ({ ...a, running: true, done: 0, total: 0, changed: null }));
@@ -490,7 +505,8 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved, co
                   ? "Расшифровка"
                   : "Расшифровка «Я»";
   const downloading = stage === "download" || stage === "download-voices";
-  const shownError = error || transState?.error || "";
+  // Ошибка ИИ не прячется за ошибкой записи: у них разные причины.
+  const shownErrors = [error || transState?.error || "", aiError].filter(Boolean);
 
   const activeIndex = useMemo(
     () => (transcript ? activeSegmentIndex(transcript.segments, time) : -1),
@@ -873,6 +889,64 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved, co
   const hasTabs = hasTranscript || hasReports;
   const hasVoicesTab = hasTranscript && !isSolo;
   const shownTab: Tab = tab === "voices" && !hasVoicesTab ? "transcript" : tab;
+  // Уже расшифровывали, но реплик нет: тишина, не тот язык или всё удалено.
+  const emptyResult = !!transcript && !hasTranscript;
+  const startCard = (
+    <section className="group">
+      <div className="grp">
+        <div className="cell start-head">
+          <div className="cell-text">
+            <span className="cell-title">{emptyResult ? "В расшифровке нет ни одной реплики" : "Эта встреча ещё не расшифрована"}</span>
+            <span className="cell-sub">
+              {emptyResult
+                ? "Послушайте запись: если речь есть, проверьте язык разговора и расшифруйте ещё раз."
+                : local
+                  ? "Всё происходит на этом компьютере, запись никуда не отправляется."
+                  : "Запись уйдёт на ваш сервер ИИ: так выбрано в настройках распознавания."}
+            </span>
+          </div>
+        </div>
+        {isSolo ? (
+          <Cell title="Заметка для себя">
+            <span className="cell-value">один голос</span>
+          </Cell>
+        ) : (
+          <Cell title={allVoices ? "Сколько голосов" : "Сколько собеседников"} htmlFor="start-count">
+            <select
+              id="start-count"
+              className="select speaker-count"
+              value={speakerSel}
+              onChange={(e) => updateSpeakerSel(e.target.value)}
+              title="Для разделения говорящих"
+            >
+              <option value="auto">Определить</option>
+              {speakerCounts.map((n) => (
+                <option key={n} value={String(n)}>
+                  {allVoices
+                    ? `${n} ${plural(n, "голос", "голоса", "голосов")}`
+                    : `${n} ${plural(n, "собеседник", "собеседника", "собеседников")}`}
+                </option>
+              ))}
+            </select>
+          </Cell>
+        )}
+        <Cell title="Язык разговора" htmlFor="start-lang">
+          <select
+            id="start-lang"
+            className="select speaker-count meeting-lang"
+            value={lang}
+            onChange={(e) => changeLanguage(e.target.value === "en" ? "en" : "ru")}
+          >
+            <option value="ru">Русский</option>
+            <option value="en">English</option>
+          </select>
+        </Cell>
+      </div>
+      <button type="button" className="btn primary large" onClick={doTranscribe}>
+        Расшифровать
+      </button>
+    </section>
+  );
   const closeMenu = () => setMenuPage(null);
   const pick = (run: () => void) => () => {
     closeMenu();
@@ -1181,19 +1255,19 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved, co
           }}
         />
 
-      {shownError && (
-        <div className="banner mv-banner" aria-live="polite">
-          <span>{shownError}</span>
+      {shownErrors.map((text) => (
+        <div className="banner mv-banner" key={text} aria-live="polite">
+          <span>{text}</span>
           <button
             type="button"
             className="link-btn"
-            onClick={() => openBugReport({ title: "Ошибка во встрече", what: shownError })}
+            onClick={() => openBugReport({ title: "Ошибка во встрече", what: text })}
           >
             Сообщить об ошибке
           </button>
           <CopyLogButton className="link-btn" />
         </div>
-      )}
+      ))}
 
       {hasTabs ? (
         <>
@@ -1233,6 +1307,8 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved, co
               <article className="page">
                 {transcribing ? (
                   progressCard
+                ) : !hasTranscript && !editing ? (
+                  startCard
                 ) : (
                   <>
                     {notice && <p className="status-line">{notice}</p>}
@@ -1325,58 +1401,7 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved, co
             {transcribing ? (
               progressCard
             ) : loaded || meeting.status === "recorded" ? (
-              <section className="group">
-                <div className="grp">
-                  <div className="cell start-head">
-                    <div className="cell-text">
-                      <span className="cell-title">Эта встреча ещё не расшифрована</span>
-                      <span className="cell-sub">
-                        {local
-                          ? "Всё происходит на этом компьютере, запись никуда не отправляется."
-                          : "Запись уйдёт на ваш сервер ИИ: так выбрано в настройках распознавания."}
-                      </span>
-                    </div>
-                  </div>
-                  {isSolo ? (
-                    <Cell title="Заметка для себя">
-                      <span className="cell-value">один голос</span>
-                    </Cell>
-                  ) : (
-                    <Cell title={allVoices ? "Сколько голосов" : "Сколько собеседников"} htmlFor="start-count">
-                      <select
-                        id="start-count"
-                        className="select speaker-count"
-                        value={speakerSel}
-                        onChange={(e) => updateSpeakerSel(e.target.value)}
-                        title="Для разделения говорящих"
-                      >
-                        <option value="auto">Определить</option>
-                        {speakerCounts.map((n) => (
-                          <option key={n} value={String(n)}>
-                            {allVoices
-                              ? `${n} ${plural(n, "голос", "голоса", "голосов")}`
-                              : `${n} ${plural(n, "собеседник", "собеседника", "собеседников")}`}
-                          </option>
-                        ))}
-                      </select>
-                    </Cell>
-                  )}
-                  <Cell title="Язык разговора" htmlFor="start-lang">
-                    <select
-                      id="start-lang"
-                      className="select speaker-count meeting-lang"
-                      value={lang}
-                      onChange={(e) => changeLanguage(e.target.value === "en" ? "en" : "ru")}
-                    >
-                      <option value="ru">Русский</option>
-                      <option value="en">English</option>
-                    </select>
-                  </Cell>
-                </div>
-                <button type="button" className="btn primary large" onClick={doTranscribe}>
-                  Расшифровать
-                </button>
-              </section>
+              startCard
             ) : null}
             {notesCard}
           </article>
@@ -1392,11 +1417,12 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved, co
         />
       )}
       {fixesOpen && (
-        <Sheet label="Заменить слово везде" onClose={() => setFixesOpen(false)}>
+        <Sheet label="Заменить слово везде" onClose={fixesBusy ? undefined : () => setFixesOpen(false)}>
           <MeetingCorrections
             id={meeting.id}
             disabled={transcribing || editing || refine.running || aiFix.running}
             onClose={() => setFixesOpen(false)}
+            onBusy={setFixesBusy}
           />
         </Sheet>
       )}

@@ -399,6 +399,7 @@ export default function App() {
     await refresh();
     setSelectedId(id);
     setShowImport(false);
+    setSettingsTab(null); // импорт из меню Mac поверх настроек
   };
 
   // Правка встречи из меню «⋯» в списке.

@@ -65,6 +65,18 @@ export function Menu({ anchor, label, onClose, children }: Props) {
     };
   }, [anchor]);
 
+  // Пункт под фокусом исчез (открыли подменю) — фокус возвращаем меню, иначе
+  // Esc и стрелки до него не доходят.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const mo = new MutationObserver(() => {
+      if (document.activeElement === document.body) el.focus({ preventScroll: true });
+    });
+    mo.observe(el, { childList: true, subtree: true });
+    return () => mo.disconnect();
+  }, []);
+
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Escape" || e.key === "Tab") {
       e.preventDefault();

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -96,4 +96,63 @@ it("меню: Esc закрывает и возвращает фокус, стр�
   await userEvent.keyboard("{Escape}");
   expect(screen.queryByRole("menu")).toBeNull();
   expect(screen.getByRole("button", { name: "Действия с этой встречей" })).toHaveFocus();
+});
+
+it("подменю не теряет фокус: Esc закрывает меню", async () => {
+  await show();
+  await open();
+  await item("В папку");
+  await waitFor(() => expect(screen.getByRole("menu")).toContainElement(document.activeElement as HTMLElement));
+  await userEvent.keyboard("{Escape}");
+  expect(screen.queryByRole("menu")).toBeNull();
+});
+
+const withData = (segments: unknown[], reports: unknown) =>
+  call.mockImplementation(async (command) => {
+    if (command === "get_transcript") return { segments };
+    if (command === "get_reports") return reports;
+    if (command === "refine_pending") return { running: false, pending: 0 };
+    if (command === "has_voice_analysis" || command === "ai_correction_available") return false;
+  });
+
+it("пустая расшифровка при готовых итогах: расшифровать снова можно из «Стенограммы»", async () => {
+  withData([], { summary: "Договорились" });
+  const onTranscribe = vi.fn();
+  render(<MeetingView meeting={base} onMetaSaved={vi.fn()} onTranscribe={onTranscribe} />);
+  await userEvent.click(await screen.findByRole("tab", { name: "Стенограмма" }));
+  expect(screen.getByText("В расшифровке нет ни одной реплики")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Расшифровать" }));
+  expect(onTranscribe).toHaveBeenCalledTimes(1);
+});
+
+it("ошибка фонового ИИ видна на вкладке «Стенограмма» и уходит при новой попытке", async () => {
+  await show();
+  const send = (detail: object) => act(() => void window.dispatchEvent(new CustomEvent("memiro-ai-auto", { detail })));
+  send({ id: "other", busy: false, error: "чужая" });
+  expect(screen.queryByText("чужая")).toBeNull();
+  send({ id: "menu", busy: false, error: "ИИ-правка расшифровки: сервер не отвечает" });
+  expect(screen.getAllByText(/сервер не отвечает/)).toHaveLength(1);
+  send({ id: "menu", busy: true });
+  expect(screen.queryByText(/сервер не отвечает/)).toBeNull();
+});
+
+it("лист замен не закрывается, пока замены сохраняются: ошибка остаётся на виду", async () => {
+  await show();
+  let fail = (_: string) => {};
+  const prev = call.getMockImplementation()!;
+  call.mockImplementation((command, ...rest) =>
+    command === "save_transcript" ? new Promise((_, reject) => { fail = reject; }) : prev(command, ...rest),
+  );
+  await open();
+  await item("Заменить слово везде…");
+  await userEvent.type(screen.getByLabelText("Как написано"), "Привет");
+  await userEvent.type(screen.getByLabelText("Как правильно"), "Здравствуйте");
+  await userEvent.click(screen.getByRole("button", { name: "Исправить везде" }));
+  await userEvent.keyboard("{Escape}");
+  expect(screen.getByRole("dialog", { name: "Заменить слово везде" })).toBeInTheDocument();
+  await waitFor(() => expect(call).toHaveBeenCalledWith("save_transcript", expect.anything()));
+  await act(async () => fail("диск полон"));
+  expect(await screen.findByText(/диск полон/)).toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

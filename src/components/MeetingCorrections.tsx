@@ -5,11 +5,26 @@ import { getFixes, MEETING_TEXT_EVENT } from "../fixes";
 import type { Fix } from "../fixes";
 
 /// Сквозные замены во встрече: термин исправляется сразу во всех её текстах.
-export function MeetingCorrections({ id, disabled, onClose }: { id: string; disabled: boolean; onClose?: () => void }) {
+export function MeetingCorrections({
+  id,
+  disabled,
+  onClose,
+  onBusy,
+}: {
+  id: string;
+  disabled: boolean;
+  onClose?: () => void;
+  /// Идёт сохранение: лист нельзя закрыть, иначе ошибку никто не увидит.
+  onBusy?: (busy: boolean) => void;
+}) {
   const [fixes, setRules] = useState(() => getFixes(id));
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusyState] = useState(false);
+  const setBusy = (v: boolean) => {
+    setBusyState(v);
+    onBusy?.(v);
+  };
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const running = useRef(false);
@@ -95,7 +110,7 @@ export function MeetingCorrections({ id, disabled, onClose }: { id: string; disa
         )}
         <span className="spacer" />
         {onClose && (
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" disabled={busy} onClick={onClose}>
             Закрыть
           </button>
         )}

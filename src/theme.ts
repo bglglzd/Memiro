@@ -1,3 +1,5 @@
+import { platform } from "./platform";
+
 export type Theme = "dark" | "light";
 
 /// Выбор в настройках: своя тема или как в системе.
@@ -19,7 +21,10 @@ export function getThemePref(): ThemePref {
 /// Текущая тема: сохранённая пользователем или системная по умолчанию.
 export function getTheme(): Theme {
   const pref = getThemePref();
-  if (pref !== "system") return pref;
+  return pref !== "system" ? pref : systemTheme();
+}
+
+function systemTheme(): Theme {
   if (typeof window !== "undefined" && window.matchMedia) {
     return window.matchMedia("(prefers-color-scheme: light)").matches
       ? "light"
@@ -28,12 +33,27 @@ export function getTheme(): Theme {
   return "dark";
 }
 
+/// На Linux у окна нет «следовать за системой»: `null` там просто включает
+/// светлую тему (tao), и webview начинает считать светлой систему. Поэтому
+/// системную тему помним сами, а окно без нужды не трогаем.
+let linuxSystem: Theme | null = null;
+let linuxForced = false;
+
+function windowTheme(theme: Theme): Theme | null | undefined {
+  const system = getThemePref() === "system";
+  if (platform !== "linux") return system ? null : theme;
+  if (system && !linuxForced) return undefined;
+  linuxForced = true;
+  return theme;
+}
+
 /// Применяет тему к документу (через data-theme на <html>) и к окну.
 export function applyTheme(theme: Theme): void {
   if (typeof document !== "undefined") {
     document.documentElement.dataset.theme = theme;
   }
-  void syncWindowTheme(getThemePref() === "system" ? null : theme);
+  const win = windowTheme(theme);
+  if (win !== undefined) void syncWindowTheme(win);
 }
 
 /// Тема нативного окна = тема приложения. На macOS от неё зависит материал
@@ -72,16 +92,19 @@ export function setThemePref(pref: ThemePref): void {
   } catch {
     /* ignore */
   }
-  applyTheme(getTheme());
+  applyTheme((linuxForced && linuxSystem) || getTheme());
 }
 
 /// Инициализация при старте (до рендера, чтобы не было вспышки). Пока выбрано
 /// «как в системе», смена системной темы подхватывается сразу.
 export function initTheme(): Theme {
   const t = getTheme();
+  // До первой смены темы окна webview сообщает настоящую системную.
+  if (platform === "linux") linuxSystem = systemTheme();
   applyTheme(t);
   if (typeof window !== "undefined" && window.matchMedia) {
     window.matchMedia("(prefers-color-scheme: light)").addEventListener?.("change", () => {
+      if (!linuxForced) linuxSystem = systemTheme();
       if (getThemePref() === "system") applyTheme(getTheme());
     });
   }
