@@ -3,7 +3,7 @@
 All notable changes to Memiro AI. Versions follow [Semantic Versioning](https://semver.org/);
 installers for every version are on [GitHub Releases](https://github.com/bglglzd/Memiro/releases).
 
-## [0.16.0] — 2026-12-13
+## [0.16.0] — 2026-12-12
 
 ### Changed
 - **New look, the same on Windows, macOS and Linux.** Calm grouped lists, thin line icons instead of emoji, no gradients; light and dark themes, or follow the system. Inter is bundled; macOS keeps its system font and translucent sidebar.
