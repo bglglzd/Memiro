@@ -265,7 +265,7 @@ export function Sidebar(p: Props) {
                 ? "Привожу записи в порядок…"
                 : [
                     p.tidy.transcribe > 0 ? `без расшифровки: ${p.tidy.transcribe}` : "",
-                    p.tidy.name > 0 ? `без названия: ${p.tidy.name}` : "",
+                    p.tidy.name > 0 ? `назвать: ${p.tidy.name}` : "",
                   ]
                     .filter(Boolean)
                     .join(" · ")}

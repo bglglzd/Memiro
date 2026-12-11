@@ -469,7 +469,7 @@ export default function App() {
           setNavOpen(false);
         }}
         onDelete={handleDelete}
-        tidy={{ transcribe: tidyLocal ? tidy.transcribe.length : 0, name: canName ? tidy.name.length : 0, busy: tidyBusy, onRun: () => void runTidy() }}
+        tidy={{ transcribe: tidyLocal ? tidy.transcribe.length : 0, name: canName ? tidy.name.length + (tidyLocal ? tidy.nameLater.length : 0) : 0, busy: tidyBusy, onRun: () => void runTidy() }}
         onEdit={handleEdit}
         collections={collections}
         onCreateFolder={(name) => listAction(() => api.createCollection(name), "Не удалось создать папку")}
