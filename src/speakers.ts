@@ -45,6 +45,20 @@ export function speakerStats(transcript: Transcript | null): SpeakerStat[] {
   return out;
 }
 
+/// Цвет голоса: номер токена `--spk-N`. «Я» — всегда 0 (синий), остальные — по
+/// порядку появления, 1…5 по кругу: один и тот же в ленте, в волне плеера и на
+/// вкладке «Голоса».
+export function speakerTones(transcript: Transcript | null): Record<string, number> {
+  const tones: Record<string, number> = { me: 0 };
+  let n = 0;
+  for (const s of transcript?.segments ?? []) {
+    if (s.speaker in tones) continue;
+    tones[s.speaker] = (n % 5) + 1;
+    n++;
+  }
+  return tones;
+}
+
 /// Переносит все реплики голоса `from` на голос `into` («это один человек»).
 export function mergeSpeakers(t: Transcript, from: string, into: string): Transcript {
   return {

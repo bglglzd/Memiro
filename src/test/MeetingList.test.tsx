@@ -21,7 +21,7 @@ describe("MeetingList", () => {
   it("renders title and formatted duration", () => {
     render(<MeetingList meetings={meetings} onSelect={vi.fn()} onDelete={vi.fn()} />);
     expect(screen.getByText("Звонок с Иваном")).toBeInTheDocument();
-    expect(screen.getByText(/1:05/)).toBeInTheDocument();
+    expect(screen.getByText("1 мин")).toBeInTheDocument();
   });
 
   it("shows empty state", () => {

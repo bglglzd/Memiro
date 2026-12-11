@@ -1,11 +1,13 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { CSSProperties } from "react";
+import { Check, PencilLine, Plus, Trash2, UserRoundPen } from "lucide-react";
 import type { Transcript } from "../types";
 import type { SpeakerLabels } from "../labels";
 import { nameForSpeaker } from "../labels";
 import { clock } from "../export";
-import { newSpeakerId, runLength } from "../speakers";
+import { modEnter } from "../platform";
+import { newSpeakerId, runLength, speakerTones } from "../speakers";
 import type { Gap } from "../transcriptedit";
 
 interface Props {
@@ -43,14 +45,6 @@ interface Props {
   openRequest?: { index: number; nonce: number } | null;
   /// Почему реплика не распозналась (для дописанных пользователем).
   whyMissed?: (index: number) => string | undefined;
-}
-
-/// Инициалы для аватара спикера: 1–2 буквы из имени.
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[1][0]).toUpperCase();
 }
 
 export function TranscriptView({
@@ -134,20 +128,18 @@ export function TranscriptView({
     setInlineAt(null);
   };
   const gapRow = (g: Gap) => (
-    <div key={`gap-${g.start}`} className="gap-row" onClick={(e) => e.stopPropagation()}>
-      <span className="gap-line" aria-hidden="true" />
-      <span className="gap-label">
-        Пропуск {clock(g.start)}–{clock(g.end)} · {Math.round(g.end - g.start)} с
+    <div key={`gap-${g.start}`} className="gap-row">
+      <span>
+        Пропуск {clock(g.start)}–{clock(g.end)}
       </span>
       {onPlayRange && (
-        <button type="button" className="gap-btn" onClick={() => onPlayRange(g.start, g.end)} title="Послушать это место">
-          ▶ Послушать
+        <button type="button" onClick={() => onPlayRange(g.start, g.end)} title="Послушать это место">
+          Послушать
         </button>
       )}
       {onRecognizeGap && (
         <button
           type="button"
-          className="gap-btn"
           disabled={busyGap !== null}
           onClick={() => {
             setBusyGap(g.start);
@@ -155,20 +147,18 @@ export function TranscriptView({
           }}
           title="Распознать это место заново"
         >
-          {busyGap === g.start ? "Распознаю…" : "↻ Распознать"}
+          {busyGap === g.start ? "Распознаю…" : "Распознать"}
         </button>
       )}
       {onAddManual && (
         <button
           type="button"
-          className="gap-btn"
           onClick={() => void onAddManual(g).then((i) => i >= 0 && openInline(i, ""))}
           title="Дописать реплику вручную"
         >
-          ＋ Дописать
+          Дописать
         </button>
       )}
-      <span className="gap-line" aria-hidden="true" />
     </div>
   );
   const activeRef = useRef<HTMLDivElement>(null);
@@ -229,31 +219,22 @@ export function TranscriptView({
     }
   }, [activeIndex, editing, inlineAt]);
 
-  // Порядок появления говорящих → стабильный цвет аватара.
-  const speakerOrder = useMemo(
-    () =>
-      transcript
-        ? Array.from(new Set(transcript.segments.map((s) => s.speaker)))
-        : [],
-    [transcript],
-  );
-  const speakerIdx = (id: string): number => {
-    const i = speakerOrder.indexOf(id);
-    return (i < 0 ? 0 : i) % 6;
-  };
+  // Цвет голоса — тот же, что в волне плеера и на вкладке «Голоса».
+  const tones = useMemo(() => speakerTones(transcript), [transcript]);
+  const toneStyle = (id: string) => ({ ["--c" as string]: `var(--spk-${tones[id] ?? 1})` }) as CSSProperties;
   // Id для «Новый голос» в новой реплике.
   const newVoiceId = useMemo(() => (transcript ? newSpeakerId(transcript) : null), [transcript]);
 
   const draftRecovery = inlineAt !== null && !transcript?.segments[inlineAt] ? (
-    <div className="turn-inline" role="alert">
+    <div className="turn-inline recovery" role="alert">
       <p>Расшифровка обновилась. Эта реплика ещё не сохранена — скопируйте её и добавьте заново.</p>
       <textarea aria-label="Несохранённая реплика" value={inlineText} readOnly rows={3} />
-      <button type="button" className="btn ghost" onClick={() => setInlineAt(null)}>Закрыть черновик</button>
+      <button type="button" className="btn" onClick={() => setInlineAt(null)}>Закрыть черновик</button>
     </div>
   ) : null;
 
   if (!transcript || transcript.segments.length === 0) {
-    return <>{draftRecovery}<div className="transcript-empty">Расшифровки пока нет.</div></>;
+    return <>{draftRecovery}<p className="list-empty">Расшифровки пока нет.</p></>;
   }
 
   return (
@@ -263,34 +244,33 @@ export function TranscriptView({
       {transcript.segments.map((seg, i) => {
         const active = i === activeIndex;
         const name = nameForSpeaker(labels, seg.speaker);
-        const idx = speakerIdx(seg.speaker);
         const inline = !editing && inlineAt === i;
         // Новая реплика пользователя (ещё без текста) — с выбором говорящего.
         const isNew = inline && seg.origin === "user" && !seg.text.trim();
         const why = !editing && seg.origin === "user" ? whyMissed?.(i) : undefined;
-        return (
-          <Fragment key={i}>
-          <div
-            ref={!editing && active ? activeRef : undefined}
-            data-turn={i}
-            className={`turn${!editing && active ? " active" : ""}${inline ? " inline-editing" : ""}${seg.origin === "user" ? " user-added" : ""}`}
-            onClick={editing || inline ? undefined : () => onSeek(seg.start_secs)}
-            title={editing || inline ? undefined : "Перейти к этому моменту"}
-          >
-            <span
-              className="turn-avatar"
-              style={{ background: `var(--spk-${idx})` } as CSSProperties}
-            >
-              {initials(name)}
-            </span>
-            <div className="turn-body">
-              <div className="turn-meta">
-                {editing && speakerOptions.length > 1 ? (
+        const mine = seg.speaker === "me";
+        // Имя — у первой реплики подряд; у своих его заменяет сторона ленты.
+        const prev = transcript.segments[i - 1];
+        const first = !prev || prev.speaker !== seg.speaker || gaps.some((g) => g.after === i - 1);
+        const openMenu = (el: HTMLElement) => {
+          setFollowing(false);
+          setAnchor(el.getBoundingClientRect());
+          setMenuAt(menuAt === i ? null : i);
+        };
+        const cls = ["turn", mine ? "mine" : "", first ? "first" : "", !editing && active ? "active" : "", inline ? "inline-editing" : "", menuAt === i ? "menu-open" : ""]
+          .filter(Boolean)
+          .join(" ");
+
+        if (editing) {
+          return (
+            <div key={i} className="turn-row" data-turn={i} style={toneStyle(seg.speaker)}>
+              <div className="turn-row-head">
+                {speakerOptions.length > 1 ? (
                   <select
-                    className="turn-speaker-sel"
+                    className="select turn-speaker-sel"
                     value={seg.speaker}
                     onChange={(e) => onEditSpeaker?.(i, e.target.value)}
-                    title="Кто говорит"
+                    aria-label="Кто говорит"
                   >
                     {speakerOptions.map((sp) => (
                       <option key={sp} value={sp}>
@@ -298,110 +278,57 @@ export function TranscriptView({
                       </option>
                     ))}
                   </select>
-                ) : onReassign && !editing ? (
-                  <span className="turn-who">
-                    <button
-                      type="button"
-                      className="turn-name turn-name-btn"
-                      aria-haspopup="menu"
-                      aria-expanded={menuAt === i}
-                      title="Сменить говорящего"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setFollowing(false);
-                        setAnchor(e.currentTarget.getBoundingClientRect());
-                        setMenuAt(menuAt === i ? null : i);
-                      }}
-                    >
-                      {name}
-                      <span className="turn-name-caret" aria-hidden="true">▾</span>
-                    </button>
-                    {menuAt === i && createPortal(
-                      <div
-                        ref={menuRef}
-                        className="speaker-menu"
-                        role="menu"
-                        style={{ top: pos?.top ?? -9999, left: pos?.left ?? -9999 }}
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <div className="speaker-menu-title">Кто говорит</div>
-                        {speakerOptions.map((sp) => (
-                          <button
-                            key={sp}
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={sp === seg.speaker}
-                            className={sp === seg.speaker ? "speaker-menu-item on" : "speaker-menu-item"}
-                            onClick={() => {
-                              setMenuAt(null);
-                              if (sp !== seg.speaker) onReassign(i, sp, following);
-                            }}
-                          >
-                            <span className="speaker-menu-dot" style={{ background: `var(--spk-${speakerIdx(sp)})` } as CSSProperties} />
-                            {nameForSpeaker(labels, sp)}
-                            {sp === seg.speaker && <span className="speaker-menu-check">✓</span>}
-                          </button>
-                        ))}
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="speaker-menu-item new"
-                          onClick={() => {
-                            setMenuAt(null);
-                            onReassign(i, null, following);
-                          }}
-                        >
-                          ＋ Новый голос
-                        </button>
-                        {runLength(transcript, i) > 1 && (
-                          <label className="speaker-menu-following">
-                            <input type="checkbox" checked={following} onChange={(e) => setFollowing(e.target.checked)} />
-                            и следующие подряд ({runLength(transcript, i) - 1})
-                          </label>
-                        )}
-                      </div>,
-                      document.body,
-                    )}
-                  </span>
                 ) : (
                   <span className="turn-name">{name}</span>
                 )}
                 <span className="turn-time">{clock(seg.start_secs)}</span>
-                {!editing && seg.origin && (
-                  <span
-                    className={`turn-origin ${seg.origin}`}
-                    title={
-                      seg.origin === "user"
-                        ? "Реплику дописали вы — повторная расшифровка и уточнение её не трогают"
-                        : "Текст исправлен вами — повторная расшифровка и уточнение его не трогают"
-                    }
-                  >
-                    {seg.origin === "user" ? "добавлено вами" : "исправлено"}
-                  </span>
-                )}
-                {editing && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => onDeleteSegment?.(i)}
+                  title="Удалить реплику"
+                  aria-label="Удалить реплику"
+                >
+                  <Trash2 aria-hidden="true" />
+                </button>
+              </div>
+              <textarea
+                className="turn-edit"
+                value={seg.text}
+                aria-label={`Реплика ${clock(seg.start_secs)}`}
+                rows={Math.max(1, Math.ceil(seg.text.length / 70))}
+                onChange={(e) => onEditText?.(i, e.target.value)}
+              />
+            </div>
+          );
+        }
+
+        return (
+          <Fragment key={i}>
+            <div ref={active ? activeRef : undefined} data-turn={i} className={cls} style={toneStyle(seg.speaker)}>
+              {first && !mine && !inline && (
+                onReassign ? (
                   <button
                     type="button"
-                    className="turn-del"
-                    onClick={() => onDeleteSegment?.(i)}
-                    title="Удалить реплику"
+                    className="turn-name"
+                    aria-haspopup="menu"
+                    aria-expanded={menuAt === i}
+                    title="Сменить говорящего"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openMenu(e.currentTarget);
+                    }}
                   >
-                    🗑
+                    {name}
                   </button>
-                )}
-              </div>
-              {editing ? (
-                <textarea
-                  className="turn-edit"
-                  value={seg.text}
-                  rows={Math.max(1, Math.ceil(seg.text.length / 60))}
-                  onChange={(e) => onEditText?.(i, e.target.value)}
-                />
-              ) : inline ? (
-                <div className="turn-inline" onClick={(e) => e.stopPropagation()}>
+                ) : (
+                  <span className="turn-name">{name}</span>
+                )
+              )}
+              {inline ? (
+                <div className="turn-inline">
                   {isNew && speakerOptions.length > 0 && (
                     <div className="turn-who-pick" role="radiogroup" aria-label="Кто говорит">
-                      <span className="turn-who-label">Кто говорит:</span>
                       {speakerOptions.map((sp) => {
                         const on = (inlineSpeaker ?? seg.speaker) === sp;
                         return (
@@ -410,10 +337,11 @@ export function TranscriptView({
                             type="button"
                             role="radio"
                             aria-checked={on}
-                            className={on ? "who-chip on" : "who-chip"}
+                            className={on ? "chip on" : "chip"}
+                            style={toneStyle(sp)}
                             onClick={() => setInlineSpeaker(sp)}
                           >
-                            <span className="speaker-menu-dot" style={{ background: `var(--spk-${speakerIdx(sp)})` } as CSSProperties} />
+                            <i className="voice-dot" aria-hidden="true" />
                             {nameForSpeaker(labels, sp)}
                           </button>
                         );
@@ -423,11 +351,12 @@ export function TranscriptView({
                           type="button"
                           role="radio"
                           aria-checked={inlineSpeaker === newVoiceId}
-                          className={inlineSpeaker === newVoiceId ? "who-chip on" : "who-chip"}
+                          className={inlineSpeaker === newVoiceId ? "chip on" : "chip"}
                           onClick={() => setInlineSpeaker(newVoiceId)}
                           title="Голоса этого человека ещё нет в списке"
                         >
-                          ＋ Новый голос
+                          <Plus aria-hidden="true" />
+                          Новый голос
                         </button>
                       )}
                     </div>
@@ -446,56 +375,134 @@ export function TranscriptView({
                     }}
                   />
                   <div className="turn-inline-actions">
-                    <span className="hint">Ctrl/⌘+Enter — сохранить, Esc — отмена. Пустой текст удалит реплику.</span>
-                    <button type="button" className="btn ghost btn-sm" onClick={cancelInline} disabled={savingInline}>
+                    <span className="hint">{modEnter()} — сохранить. Пустой текст удалит реплику.</span>
+                    <button type="button" className="btn" onClick={cancelInline} disabled={savingInline}>
                       Отмена
                     </button>
-                    <button type="button" className="btn primary btn-sm" onClick={commitInline} disabled={savingInline}>
+                    <button type="button" className="btn primary" onClick={commitInline} disabled={savingInline}>
                       Сохранить
                     </button>
                   </div>
-                  {inlineError && <p className="ai-error" role="alert">{inlineError}</p>}
+                  {inlineError && <p className="bad" role="alert">{inlineError}</p>}
                 </div>
               ) : (
-                <>
-                  <div className="turn-text">{seg.text}</div>
-                  {why && <div className="turn-why">Почему не распозналось: {why}</div>}
-                </>
+                <div className="bubble-line">
+                  <div className="bubble" onClick={() => onSeek(seg.start_secs)} title="Перейти к этому моменту">
+                    {seg.text}
+                  </div>
+                  <div className="turn-side">
+                    <button type="button" className="turn-time" onClick={() => onSeek(seg.start_secs)} aria-label={`Перейти к ${clock(seg.start_secs)}`}>
+                      {clock(seg.start_secs)}
+                    </button>
+                    {(onSaveText || onReassign) && (
+                      <div className="turn-tools">
+                        {onSaveText && (
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="Исправить текст реплики"
+                            aria-label="Исправить текст реплики"
+                            onClick={() => openInline(i, rawText ? rawText(i) : seg.text)}
+                          >
+                            <PencilLine aria-hidden="true" />
+                          </button>
+                        )}
+                        {onReassign && (mine || !first) && (
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="Сменить говорящего"
+                            aria-label="Сменить говорящего"
+                            aria-haspopup="menu"
+                            aria-expanded={menuAt === i}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openMenu(e.currentTarget);
+                            }}
+                          >
+                            <UserRoundPen aria-hidden="true" />
+                          </button>
+                        )}
+                        {onSaveText && onAddAfter && (
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="Добавить пропущенную реплику после этой"
+                            aria-label="Добавить реплику после этой"
+                            onClick={() => {
+                              const at = onAddAfter(i);
+                              if (at >= 0) openInline(at, "");
+                            }}
+                          >
+                            <Plus aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+              {!inline && (seg.origin || why) && (
+                <p className="turn-note">
+                  {seg.origin && (
+                    <span title="Повторная расшифровка и уточнение эту реплику не трогают">
+                      {seg.origin === "user" ? "добавлено вами" : "исправлено"}
+                    </span>
+                  )}
+                  {why && <span>Почему не распозналось: {why}</span>}
+                </p>
+              )}
+              {menuAt === i && onReassign && createPortal(
+                <div
+                  ref={menuRef}
+                  className="menu speaker-menu"
+                  role="menu"
+                  aria-label="Кто говорит"
+                  style={{ top: pos?.top ?? -9999, left: pos?.left ?? -9999 }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <p className="menu-title">Кто говорит</p>
+                  {speakerOptions.map((sp) => (
+                    <button
+                      key={sp}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={sp === seg.speaker}
+                      className="menu-item"
+                      style={toneStyle(sp)}
+                      onClick={() => {
+                        setMenuAt(null);
+                        if (sp !== seg.speaker) onReassign(i, sp, following);
+                      }}
+                    >
+                      <i className="voice-dot" aria-hidden="true" />
+                      <span className="menu-label">{nameForSpeaker(labels, sp)}</span>
+                      {sp === seg.speaker && <Check className="menu-chev" aria-hidden="true" />}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="menu-item"
+                    onClick={() => {
+                      setMenuAt(null);
+                      onReassign(i, null, following);
+                    }}
+                  >
+                    <Plus aria-hidden="true" />
+                    <span className="menu-label">Новый голос</span>
+                  </button>
+                  {runLength(transcript, i) > 1 && (
+                    <label className="menu-check">
+                      <input type="checkbox" checked={following} onChange={(e) => setFollowing(e.target.checked)} />
+                      и следующие подряд ({runLength(transcript, i) - 1})
+                    </label>
+                  )}
+                </div>,
+                document.body,
               )}
             </div>
-            {!editing && !inline && onSaveText && (
-              <div className="turn-tools">
-              {onAddAfter && (
-                <button
-                  type="button"
-                  className="turn-edit-btn"
-                  title="Добавить пропущенную реплику после этой"
-                  aria-label="Добавить реплику после этой"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    const at = onAddAfter(i);
-                    if (at >= 0) openInline(at, "");
-                  }}
-                >
-                  ＋
-                </button>
-              )}
-              <button
-                type="button"
-                className="turn-edit-btn"
-                title="Исправить текст реплики"
-                aria-label="Исправить текст реплики"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openInline(i, rawText ? rawText(i) : seg.text);
-                }}
-              >
-                ✎
-              </button>
-              </div>
-            )}
-          </div>
-          {!editing && gaps.filter((g) => g.after === i).map(gapRow)}
+            {gaps.filter((g) => g.after === i).map(gapRow)}
           </Fragment>
         );
       })}

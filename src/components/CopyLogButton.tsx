@@ -3,7 +3,7 @@ import { getLogText } from "../log";
 import { api } from "../api";
 import { copyToClipboard } from "../clipboard";
 
-export function CopyLogButton({ className = "btn ghost" }: { className?: string }) {
+export function CopyLogButton({ className = "btn" }: { className?: string }) {
   const [done, setDone] = useState(false);
 
   const copy = async () => {
@@ -22,8 +22,8 @@ export function CopyLogButton({ className = "btn ghost" }: { className?: string 
   };
 
   return (
-    <button className={className} onClick={copy}>
-      {done ? "Скопировано ✓" : "📋 Скопировать лог"}
+    <button type="button" className={className} onClick={copy}>
+      {done ? "Скопировано" : "Скопировать журнал"}
     </button>
   );
 }

@@ -3,6 +3,21 @@
 All notable changes to Memiro AI. Versions follow [Semantic Versioning](https://semver.org/);
 installers for every version are on [GitHub Releases](https://github.com/bglglzd/Memiro/releases).
 
+## [0.16.0] — 2026-12-13
+
+### Changed
+- **New look, the same on Windows, macOS and Linux.** Calm grouped lists, thin line icons instead of emoji, no gradients; light and dark themes, or follow the system. Inter is bundled; macOS keeps its system font and translucent sidebar.
+- **A meeting is one screen.** Title, player and three tabs: «Итоги», «Стенограмма», «Голоса». Everything else — download, meeting folder, cutting audio, AI correction, language, transcribing again — is in the «⋯» menu. With AI connected a meeting opens on its summary, otherwise on the transcript.
+- **The player shows the conversation**: your voice goes up, the other side goes down, each person in their own colour — the same colour as in the transcript and on «Голоса».
+- **The transcript reads like a chat**: your phrases on the right, the others on the left under their names. Correcting, changing the speaker and adding a missed phrase appear next to the phrase.
+- **The meeting list** is grouped by date and shows the time, length and first line of the note (or the topic).
+- **Settings are a page with four sections** and are saved as you change them.
+- **A note to yourself** starts with its own button next to «Начать запись»; the next meeting is no longer recorded as a note by mistake.
+
+### Added
+- Meeting actions from the meeting itself: move to a folder, delete, rename with participants and topic.
+- A dedicated recording screen: large timer, both levels, pause and stop. Pause and stop are also in the sidebar, so they stay at hand while settings are open.
+
 ## [0.15.0] — 2026-12-11
 
 ### Added

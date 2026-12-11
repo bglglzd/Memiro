@@ -39,8 +39,11 @@ const meeting: Meeting = {
 /// Обёртка с состоянием отчётов, как в MeetingView.
 function Host({ onMetaSaved = vi.fn(), hasTranscript = true }) {
   const [reports, setReports] = useState<Partial<Record<ReportKind, string>>>({});
+  const [kind, setKind] = useState<ReportKind>("summary");
   return (
     <AiPanel
+      kind={kind}
+      onKind={setKind}
       meeting={meeting}
       labels={{ spk0: "Олег" }}
       hasTranscript={hasTranscript}

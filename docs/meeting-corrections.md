@@ -1,6 +1,6 @@
 # Meeting corrections
 
-Open a transcribed meeting and expand **Сквозные исправления**. Enter the existing
+Open a transcribed meeting and choose **«⋯» → Заменить слово везде…**. Enter the existing
 term in **Как написано**, the preferred spelling in **Как правильно**, and press
 **Исправить везде**. An empty replacement removes the term.
 

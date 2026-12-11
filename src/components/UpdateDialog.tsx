@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Sheet } from "./ui";
 import type { UpdateInfo } from "../updater";
 import { installUpdate } from "../updater";
 import { Markdown } from "./Markdown";
@@ -29,14 +30,13 @@ export function UpdateDialog({ info, recording, onLater }: Props) {
   };
 
   return (
-    <div className="overlay" onClick={installing ? undefined : onLater}>
-      <div className="modal update-modal" onClick={(e) => e.stopPropagation()}>
+    <Sheet label="Доступно обновление" className="update-modal" onClose={installing ? undefined : onLater}>
         <h2>Доступно обновление</h2>
         <p className="lead">
-          Memiro AI {info.version} · у вас {info.currentVersion}
+          Memiro AI {info.version}, у вас {info.currentVersion}
         </p>
         {info.notes.trim() && (
-          <div className="update-notes">
+          <div className="update-notes prose">
             <Markdown>{info.notes}</Markdown>
           </div>
         )}
@@ -63,11 +63,11 @@ export function UpdateDialog({ info, recording, onLater }: Props) {
             </span>
           </div>
         )}
-        {error && <div className="ai-error">{error}</div>}
-        <div className="modal-actions">
+        {error && <div className="banner" role="alert">{error}</div>}
+        <div className="sheet-foot">
           <span className="hint">Записи и настройки сохранятся.</span>
-          <div className="modal-actions-btns">
-            <button className="btn ghost" onClick={onLater} disabled={installing}>
+          <span className="spacer" />
+            <button className="btn" onClick={onLater} disabled={installing}>
               Позже
             </button>
             <button
@@ -77,9 +77,7 @@ export function UpdateDialog({ info, recording, onLater }: Props) {
             >
               Обновить и перезапустить
             </button>
-          </div>
         </div>
-      </div>
-    </div>
+    </Sheet>
   );
 }

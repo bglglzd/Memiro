@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { save } from "@tauri-apps/plugin-dialog";
+import { Check } from "lucide-react";
+import { Segmented, Sheet } from "./ui";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api } from "../api";
 import { copyToClipboard } from "../clipboard";
@@ -140,30 +142,23 @@ export function BugReportModal({ prefill, onClose }: Props) {
   };
 
   return (
-    <div className="overlay" onClick={onClose}>
-      <div
-        className="modal bug-modal"
-        role="dialog"
-        aria-label="Сообщить об ошибке"
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") onClose();
-        }}
-      >
+    <Sheet label="Сообщить об ошибке" className="bug-modal" onClose={onClose}>
         <h2>Сообщить об ошибке</h2>
         <p className="lead">
-          Отчёт попадёт разработчикам Memiro — ошибки разбираются и исправляются по плану, исправления приходят
-          обновлением.
+          Отчёт попадёт разработчикам Memiro, исправления приходят обновлением.
         </p>
 
-        <div className="bug-tabs" role="tablist">
-          <button role="tab" aria-selected={tab === "new"} className={tab === "new" ? "seg-btn on" : "seg-btn"} onClick={() => setTab("new")}>
-            Новый отчёт
-          </button>
-          <button role="tab" aria-selected={tab === "mine"} className={tab === "mine" ? "seg-btn on" : "seg-btn"} onClick={() => setTab("mine")}>
-            Мои отчёты{history.length ? ` · ${history.length}` : ""}
-          </button>
-        </div>
+        <Segmented
+          label="Отчёты"
+          role="tablist"
+          className="wide"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: "new", label: "Новый отчёт" },
+            { value: "mine", label: `Мои отчёты${history.length ? `: ${history.length}` : ""}` },
+          ]}
+        />
 
         {tab === "mine" ? (
           <div className="bug-history">
@@ -182,12 +177,12 @@ export function BugReportModal({ prefill, onClose }: Props) {
               </ul>
             )}
             <button type="button" className="link-btn" onClick={openList}>
-              Статус всех отчётов на GitHub →
+              Статус всех отчётов на GitHub
             </button>
           </div>
         ) : sent ? (
           <div className="bug-done" role="status">
-            <div className="bug-done-icon" aria-hidden="true">✓</div>
+            <Check className="bug-done-icon" aria-hidden="true" />
             <div>
               <strong>Спасибо! Отчёт подготовлен.</strong>
               <p className="hint">
@@ -220,25 +215,25 @@ export function BugReportModal({ prefill, onClose }: Props) {
                 <textarea id="bug-expected" value={d.expected} onChange={set("expected")} rows={3} placeholder="Как должно было быть" />
               </div>
             </div>
-            <div className="bug-choice">
-              <div role="group" aria-label="Насколько мешает">
-                <span className="bug-choice-label">Насколько мешает</span>
-                {(Object.keys(IMPACT_LABEL) as Impact[]).map((k) => (
-                  <button key={k} type="button" className={d.impact === k ? "seg-btn on" : "seg-btn"} onClick={() => setD((p) => ({ ...p, impact: k }))}>
-                    {IMPACT_LABEL[k]}
-                  </button>
-                ))}
-              </div>
-              <div role="group" aria-label="Как часто">
-                <span className="bug-choice-label">Как часто</span>
-                {(Object.keys(FREQUENCY_LABEL) as Frequency[]).map((k) => (
-                  <button key={k} type="button" className={d.frequency === k ? "seg-btn on" : "seg-btn"} onClick={() => setD((p) => ({ ...p, frequency: k }))}>
-                    {FREQUENCY_LABEL[k]}
-                  </button>
-                ))}
-              </div>
+            <div className="field">
+              <span className="field-label">Насколько мешает</span>
+              <Segmented
+                label="Насколько мешает"
+                value={d.impact}
+                onChange={(k) => setD((p) => ({ ...p, impact: k }))}
+                options={(Object.keys(IMPACT_LABEL) as Impact[]).map((k) => ({ value: k, label: IMPACT_LABEL[k] }))}
+              />
             </div>
-            <label className="bug-check">
+            <div className="field">
+              <span className="field-label">Как часто</span>
+              <Segmented
+                label="Как часто"
+                value={d.frequency}
+                onChange={(k) => setD((p) => ({ ...p, frequency: k }))}
+                options={(Object.keys(FREQUENCY_LABEL) as Frequency[]).map((k) => ({ value: k, label: FREQUENCY_LABEL[k] }))}
+              />
+            </div>
+            <label className="check">
               <input
                 type="checkbox"
                 checked={d.includeDiagnostics}
@@ -259,15 +254,15 @@ export function BugReportModal({ prefill, onClose }: Props) {
           </>
         )}
 
-        <div className="modal-actions">
-          <span className="hint">{env.version !== "…" ? `Memiro AI ${env.version} · ${env.platform}` : ""}</span>
-          <div className="modal-actions-btns">
+        <div className="sheet-foot">
+          <span className="hint">{env.version !== "…" ? `Memiro AI ${env.version}, ${env.platform}` : ""}</span>
+          <span className="spacer" />
             {tab === "new" && !sent ? (
               <>
-                <button className="btn ghost" onClick={copy} disabled={!ready}>
+                <button className="btn" onClick={copy} disabled={!ready}>
                   Скопировать
                 </button>
-                <button className="btn ghost" onClick={saveFile} disabled={!ready}>
+                <button className="btn" onClick={saveFile} disabled={!ready}>
                   Сохранить файл
                 </button>
                 <button className="btn primary" onClick={sendGithub} disabled={!ready}>
@@ -279,9 +274,7 @@ export function BugReportModal({ prefill, onClose }: Props) {
                 Готово
               </button>
             )}
-          </div>
         </div>
-      </div>
-    </div>
+    </Sheet>
   );
 }

@@ -55,7 +55,7 @@ Memiro stores recordings on your machine. Speech recognition and speaker separat
    - **Mac with Apple Silicon** (M1 and newer) — `Memiro.AI_x.y.z_aarch64.dmg`; **Intel Mac** — `Memiro.AI_x.y.z_x64.dmg`. Drag Memiro AI to *Applications*. See [first launch on macOS](#first-launch-on-macos).
 2. Press **Start recording** (or `Ctrl+Shift+R` / `⌘⇧R`) during a call, or **Import** an existing audio file (m4a, mp3, wav, ogg/opus, flac…).
 3. Open the meeting and press **Transcribe**. On the first run Memiro downloads the speech model (~0.5 GB) and the voice models (~33 MB) — once. You can also download them in advance in **Settings → Recognition**.
-4. *(Optional)* In **Settings → Artificial intelligence** enter an OpenAI-compatible base URL, API key and model — OpenAI, OpenRouter, a local Ollama / LM Studio / llama.cpp server, anything compatible. Memiro will then title the meeting and prepare a summary automatically.
+4. *(Optional)* In **Settings → AI** enter an OpenAI-compatible base URL, API key and model — OpenAI, OpenRouter, a local Ollama / LM Studio / llama.cpp server, anything compatible. Memiro will then title the meeting and prepare a summary automatically.
 
 > Please follow the call-recording consent laws that apply to you and to everyone on the call.
 
@@ -161,7 +161,7 @@ docs/        release runbook, status, screenshots
 
 ## Found a bug?
 
-Use **Report a bug** — the 🐞 button at the bottom of the sidebar, *Settings → Errors and diagnostics*, the tray menu, or *Help → Report a bug* on macOS. Describe what happened; Memiro adds the version, the system and a diagnostic log with personal data removed (no API keys, no user names in paths, no meeting text — you can see exactly what is sent). The report opens as a ready-to-submit [GitHub issue](https://github.com/bglglzd/Memiro/issues); without a GitHub account you can copy it or save it as a file. Reports are triaged and fixed on a regular schedule, and fixes arrive as updates. Error messages in the app have a «Report a bug» link that pre-fills the form.
+Use **Report a bug** — the «⋯» menu above the meeting list, *Settings → App*, the tray menu, or *Help → Report a bug* on macOS. Describe what happened; Memiro adds the version, the system and a diagnostic log with personal data removed (no API keys, no user names in paths, no meeting text — you can see exactly what is sent). The report opens as a ready-to-submit [GitHub issue](https://github.com/bglglzd/Memiro/issues); without a GitHub account you can copy it or save it as a file. Reports are triaged and fixed on a regular schedule, and fixes arrive as updates. Error messages in the app have a «Report a bug» link that pre-fills the form.
 
 ## Releases
 

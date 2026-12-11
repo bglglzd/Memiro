@@ -1,3 +1,5 @@
+import { Sheet } from "./ui";
+
 interface Props {
   message: string;
   confirmLabel?: string;
@@ -14,21 +16,16 @@ export function ConfirmDialog({
   onCancel,
 }: Props) {
   return (
-    <div className="overlay" onClick={onCancel}>
-      <div
-        className="modal confirm-modal"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <p className="confirm-text">{message}</p>
-        <div className="modal-actions">
-          <button className="btn ghost" onClick={onCancel}>
-            Отмена
-          </button>
-          <button className="btn danger" onClick={onConfirm}>
-            {confirmLabel}
-          </button>
-        </div>
+    <Sheet label="Подтверждение" className="confirm-modal" onClose={onCancel}>
+      <p className="confirm-text">{message}</p>
+      <div className="sheet-foot">
+        <button type="button" className="btn" onClick={onCancel}>
+          Отмена
+        </button>
+        <button type="button" className="btn danger" onClick={onConfirm}>
+          {confirmLabel}
+        </button>
       </div>
-    </div>
+    </Sheet>
   );
 }

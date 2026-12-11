@@ -58,7 +58,7 @@ vi.mock("../components/MeetingView", () => ({ MeetingView: () => null }));
 vi.mock("../components/RecordingMonitor", () => ({
   RecordingMonitor: () => null,
 }));
-vi.mock("../components/SettingsModal", () => ({ SettingsModal: () => null }));
+vi.mock("../components/SettingsPage", () => ({ SettingsPage: () => null, SettingsNav: () => null }));
 vi.mock("../components/ImportModal", () => ({ ImportModal: () => null }));
 vi.mock("../components/UpdateDialog", () => ({ UpdateDialog: () => null }));
 vi.mock("../components/BugReportModal", () => ({ BugReportModal: () => null }));

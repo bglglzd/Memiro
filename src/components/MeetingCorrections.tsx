@@ -1,9 +1,11 @@
 import { useRef, useState } from "react";
+import { X } from "lucide-react";
 import { api } from "../api";
 import { getFixes, MEETING_TEXT_EVENT } from "../fixes";
 import type { Fix } from "../fixes";
 
-export function MeetingCorrections({ id, disabled }: { id: string; disabled: boolean }) {
+/// Сквозные замены во встрече: термин исправляется сразу во всех её текстах.
+export function MeetingCorrections({ id, disabled, onClose }: { id: string; disabled: boolean; onClose?: () => void }) {
   const [fixes, setRules] = useState(() => getFixes(id));
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -45,20 +47,62 @@ export function MeetingCorrections({ id, disabled }: { id: string; disabled: boo
     } catch (e) { setError(String(e)); }
     finally { running.current = false; setBusy(false); }
   };
-  return <details className="card">
-    <summary className="card-head">Сквозные исправления</summary>
-    <div className="card-body">
-      <p className="muted">Заменить термин в расшифровке и всех сохранённых ИИ-отчётах этой встречи. Совпадение — целое слово без учёта регистра. Правила действуют по порядку; удаление правила не отменяет уже сохранённые правки.</p>
-      {fixes.map((fix, index) => <div key={`${fix.from}-${index}`}>
-        <span>{fix.from} → {fix.to || "(удалить)"} </span>
-        <button className="btn ghost small" disabled={disabled || busy} onClick={() => void remove(fix.from)} aria-label={`Убрать правило ${fix.from}`}>Убрать</button>
-      </div>)}
-      <div className="field"><label htmlFor={`fix-from-${id}`}>Как написано</label><input id={`fix-from-${id}`} value={from} onChange={(e) => setFrom(e.target.value)} disabled={disabled || busy} /></div>
-      <div className="field"><label htmlFor={`fix-to-${id}`}>Как правильно</label><input id={`fix-to-${id}`} value={to} onChange={(e) => setTo(e.target.value)} disabled={disabled || busy} /></div>
-      <button className="btn primary" disabled={disabled || busy || !from.trim()} onClick={add}>{busy ? "Применяю…" : "Исправить везде"}</button>{" "}
-      {fixes.length > 0 && <button className="btn ghost" disabled={disabled || busy} onClick={() => void apply(fixes)}>Применить правила заново</button>}
-      {message && <p role="status">{message}</p>}
-      {error && <p className="ai-error" role="alert">{error}</p>}
+  return (
+    <div className="fixes">
+      <h2>Заменить слово везде</h2>
+      <p className="lead">
+        В расшифровке и во всех отчётах этой встречи: целые слова, без учёта регистра. Правило действует и на
+        новые расшифровки. Если убрать правило, уже сделанные замены останутся.
+      </p>
+      {fixes.length > 0 && (
+        <div className="grp fix-rules">
+          {fixes.map((fix, index) => (
+            <div className="cell" key={`${fix.from}-${index}`}>
+              <span className="cell-title">
+                {fix.from} → {fix.to || "(удалить)"}
+              </span>
+              <button
+                type="button"
+                className="icon-btn"
+                disabled={disabled || busy}
+                onClick={() => void remove(fix.from)}
+                aria-label={`Убрать правило ${fix.from}`}
+                title="Убрать правило"
+              >
+                <X aria-hidden="true" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="field-row">
+        <div className="field">
+          <label htmlFor={`fix-from-${id}`}>Как написано</label>
+          <input id={`fix-from-${id}`} value={from} onChange={(e) => setFrom(e.target.value)} disabled={disabled || busy} />
+        </div>
+        <div className="field">
+          <label htmlFor={`fix-to-${id}`}>Как правильно</label>
+          <input id={`fix-to-${id}`} value={to} onChange={(e) => setTo(e.target.value)} disabled={disabled || busy} />
+        </div>
+      </div>
+      {message && <p className="ok" role="status">{message}</p>}
+      {error && <p className="bad" role="alert">{error}</p>}
+      <div className="sheet-foot">
+        {fixes.length > 0 && (
+          <button type="button" className="btn" disabled={disabled || busy} onClick={() => void apply(fixes)}>
+            Применить правила заново
+          </button>
+        )}
+        <span className="spacer" />
+        {onClose && (
+          <button type="button" className="btn" onClick={onClose}>
+            Закрыть
+          </button>
+        )}
+        <button type="button" className="btn primary" disabled={disabled || busy || !from.trim()} onClick={add}>
+          {busy ? "Применяю…" : "Исправить везде"}
+        </button>
+      </div>
     </div>
-  </details>;
+  );
 }

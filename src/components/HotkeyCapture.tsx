@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { X } from "lucide-react";
 import { accelKeys, isMac } from "../platform";
 
 interface Props {
@@ -73,7 +74,7 @@ export function HotkeyCapture({ value, onChange }: Props) {
       }
       const key = codeToToken(e.code);
       if (!key) {
-        setHint("Эта клавиша не подходит — попробуйте букву/цифру/F-клавишу");
+        setHint("Нужна буква, цифра или F-клавиша");
         return;
       }
       const mods: string[] = [];
@@ -90,7 +91,7 @@ export function HotkeyCapture({ value, onChange }: Props) {
         if (e.metaKey) mods.push("Super");
       }
       if (mods.length === 0) {
-        setHint(isMac ? "Добавьте модификатор: ⌘ / ⌥ / ⇧ / ⌃" : "Добавьте модификатор: Ctrl / Alt / Shift / Win");
+        setHint(isMac ? "Добавьте ⌘, ⌥, ⇧ или ⌃" : "Добавьте Ctrl, Alt, Shift или Win");
         return;
       }
       onChange([...mods, key].join("+"));
@@ -106,57 +107,52 @@ export function HotkeyCapture({ value, onChange }: Props) {
 
   return (
     <div className="hotkey">
-      <div className={listening ? "hotkey-combo listening" : "hotkey-combo"}>
-        {listening ? (
-          <span className="hotkey-listening">Нажмите сочетание…</span>
-        ) : parts.length ? (
-          parts.map((p, i) => (
-            <kbd key={i} className="hotkey-key">
-              {p}
-            </kbd>
-          ))
-        ) : (
-          <span className="hotkey-none">Выключено</span>
-        )}
-      </div>
-      <div className="hotkey-actions">
-        {listening ? (
+      {listening ? (
+        <span className="hotkey-listening">{hint || "Нажмите сочетание"}</span>
+      ) : parts.length ? (
+        <span className="keys">
+          {parts.map((p, i) => (
+            <kbd key={i}>{p}</kbd>
+          ))}
+        </span>
+      ) : (
+        <span className="cell-value">Выключено</span>
+      )}
+      {listening ? (
+        <button
+          type="button"
+          className="btn"
+          onClick={() => {
+            setListening(false);
+            setHint("");
+          }}
+        >
+          Отмена
+        </button>
+      ) : (
+        <>
           <button
-            className="btn ghost btn-sm"
+            type="button"
+            className="btn"
             onClick={() => {
-              setListening(false);
               setHint("");
+              setListening(true);
             }}
           >
-            Отмена
+            Изменить
           </button>
-        ) : (
-          <>
+          {value && (
             <button
-              className="btn btn-sm"
-              onClick={() => {
-                setHint("");
-                setListening(true);
-              }}
+              type="button"
+              className="icon-btn"
+              onClick={() => onChange("")}
+              title="Выключить сочетание клавиш"
+              aria-label="Выключить сочетание клавиш"
             >
-              Изменить
+              <X aria-hidden="true" />
             </button>
-            {value && (
-              <button
-                className="btn ghost btn-sm"
-                onClick={() => onChange("")}
-                title="Выключить горячую клавишу"
-              >
-                Выключить
-              </button>
-            )}
-          </>
-        )}
-      </div>
-      {(hint || listening) && (
-        <div className="hotkey-hint">
-          {hint || (isMac ? "Esc — отмена. Например: ⌘ ⇧ R" : "Esc — отмена. Например: Ctrl + Shift + R")}
-        </div>
+          )}
+        </>
       )}
     </div>
   );

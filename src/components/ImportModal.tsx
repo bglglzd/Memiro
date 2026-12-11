@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { Import } from "lucide-react";
+import { Sheet } from "./ui";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api } from "../api";
@@ -12,7 +14,7 @@ const AUDIO_EXTS = [
   "m4a", "mp3", "wav", "flac", "ogg", "oga", "opus",
   "aac", "aif", "aiff", "caf", "mp4",
 ];
-const HINT = "m4a · mp3 · wav · flac · ogg · opus и другие";
+const HINT = "m4a, mp3, wav, flac, ogg, opus и другие";
 
 function isAudioPath(path: string): boolean {
   const ext = path.split(".").pop()?.toLowerCase() ?? "";
@@ -99,19 +101,18 @@ export function ImportModal({ onClose, onImported }: Props) {
   }, [isMobile]);
 
   return (
-    <div className="overlay" onClick={onClose}>
-      <div className="modal import-modal" onClick={(e) => e.stopPropagation()}>
+    <Sheet label="Импорт записи" className="import-modal" onClose={importing ? undefined : onClose}>
         <h2>Импорт записи</h2>
         <p className="lead">
           {isMobile
-            ? "Выбери аудиофайл на устройстве."
-            : "Перетащи аудиофайл в поле ниже или выбери его на диске."}
+            ? "Выберите аудиофайл на устройстве."
+            : "Перетащите аудиофайл в поле ниже или выберите его на диске."}
         </p>
 
         {isMobile ? (
           <div className="import-pick">
             <button className="btn primary" onClick={browse} disabled={importing}>
-              {importing ? "Импортируем…" : "Выбрать файл"}
+              {importing ? "Импортирую…" : "Выбрать файл"}
             </button>
             <div className="dz-hint">{HINT}</div>
           </div>
@@ -119,14 +120,14 @@ export function ImportModal({ onClose, onImported }: Props) {
           <div className={dragging ? "dropzone over" : "dropzone"}>
             {importing ? (
               <div className="dz-inner">
-                <span className="spin">◜</span>
-                <span>Импортируем и декодируем…</span>
+                <span className="spinner" aria-hidden="true" />
+                <span>Импортирую…</span>
               </div>
             ) : (
               <div className="dz-inner">
-                <div className="dz-icon">⬇</div>
+                <Import className="dz-icon" aria-hidden="true" />
                 <div className="dz-title">
-                  {dragging ? "Отпусти файл здесь" : "Перетащи файл сюда"}
+                  {dragging ? "Отпустите файл" : "Перетащите файл сюда"}
                 </div>
                 <button className="btn primary" onClick={browse} disabled={importing}>
                   Выбрать файл
@@ -137,14 +138,13 @@ export function ImportModal({ onClose, onImported }: Props) {
           </div>
         )}
 
-        {error && <div className="ai-error">{error}</div>}
+        {error && <div className="banner" role="alert">{error}</div>}
 
-        <div className="modal-actions">
-          <button className="btn ghost" onClick={onClose} disabled={importing}>
+        <div className="sheet-foot">
+          <button className="btn" onClick={onClose} disabled={importing}>
             Закрыть
           </button>
         </div>
-      </div>
-    </div>
+    </Sheet>
   );
 }

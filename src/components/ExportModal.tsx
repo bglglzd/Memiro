@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Sheet } from "./ui";
 import { save } from "@tauri-apps/plugin-dialog";
 import type { Meeting, ReportKind, Transcript } from "../types";
 import { api } from "../api";
@@ -15,10 +16,10 @@ import { REPORT_ORDER, REPORT_META } from "../reports";
 type Format = "docx" | "md" | "txt" | "srt";
 
 const FORMATS: { id: Format; title: string; hint: string }[] = [
-  { id: "docx", title: "Word", hint: ".docx — открыть, поправить, отправить" },
-  { id: "md", title: "Markdown", hint: ".md — для Obsidian, Notion, GitHub" },
-  { id: "txt", title: "Текст", hint: ".txt — без разметки, куда угодно" },
-  { id: "srt", title: "Субтитры", hint: ".srt — реплики с точным временем для видео" },
+  { id: "docx", title: "Word", hint: ".docx, чтобы поправить и отправить" },
+  { id: "md", title: "Markdown", hint: ".md для Obsidian, Notion, GitHub" },
+  { id: "txt", title: "Текст", hint: ".txt без разметки" },
+  { id: "srt", title: "Субтитры", hint: ".srt, реплики со временем" },
 ];
 
 interface Props {
@@ -81,10 +82,9 @@ export function ExportModal({ meeting, transcript, reports, nameOf, onClose }: P
   };
 
   return (
-    <div className="overlay" onClick={onClose}>
-      <div className="modal export-modal" onClick={(e) => e.stopPropagation()}>
+    <Sheet label="Экспорт" className="export-modal" onClose={onClose}>
         <h2>Экспорт</h2>
-        <p className="lead">Соберите один документ: стенограмма и нужные ИИ-отчёты.</p>
+        <p className="lead">Один файл: стенограмма и нужные отчёты.</p>
 
         <div className="field">
           <label>Формат</label>
@@ -113,7 +113,7 @@ export function ExportModal({ meeting, transcript, reports, nameOf, onClose }: P
               {available.map((k) => (
                 <label key={k} className="check">
                   <input type="checkbox" checked={picked.includes(k)} onChange={() => toggle(k)} />
-                  {REPORT_META[k].icon} {REPORT_META[k].title}
+                  {REPORT_META[k].title}
                 </label>
               ))}
               <label className="check">
@@ -123,7 +123,7 @@ export function ExportModal({ meeting, transcript, reports, nameOf, onClose }: P
                   disabled={!transcript}
                   onChange={(e) => setWithTranscript(e.target.checked)}
                 />
-                📝 Стенограмма
+                Стенограмма
               </label>
               {withTranscript && (
                 <label className="check sub">
@@ -137,27 +137,23 @@ export function ExportModal({ meeting, transcript, reports, nameOf, onClose }: P
               )}
               {available.length === 0 && (
                 <span className="hint">
-                  ИИ-отчётов пока нет — их можно создать в блоке «ИИ-ассистент».
+                  Отчётов пока нет, их можно создать на вкладке «Итоги».
                 </span>
               )}
             </div>
           </div>
         )}
 
-        {error && <div className="ai-error">{error}</div>}
+        {error && <div className="banner" role="alert">{error}</div>}
 
-        <div className="modal-actions">
-          <span />
-          <div className="modal-actions-btns">
-            <button className="btn ghost" onClick={onClose}>
+        <div className="sheet-foot">
+            <button className="btn" onClick={onClose}>
               Отмена
             </button>
             <button className="btn primary" onClick={doExport} disabled={busy || nothing}>
               {busy ? "Сохраняю…" : "Сохранить файл"}
             </button>
-          </div>
         </div>
-      </div>
-    </div>
+    </Sheet>
   );
 }

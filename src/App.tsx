@@ -10,7 +10,7 @@ import { Sidebar } from "./components/Sidebar";
 import { MemiroMark } from "./components/MemiroMark";
 import { MeetingView } from "./components/MeetingView";
 import { RecordingMonitor } from "./components/RecordingMonitor";
-import { SettingsModal } from "./components/SettingsModal";
+import { SettingsPage } from "./components/SettingsPage";
 import { ImportModal } from "./components/ImportModal";
 import { findUpdate, UPDATE_INTERVAL_MS } from "./updater";
 import type { UpdateInfo } from "./updater";
@@ -25,6 +25,9 @@ import { MacSetup, macSetupPending } from "./components/MacSetup";
 import { BUG_REPORT_EVENT } from "./bugreport";
 import type { BugDraft } from "./bugreport";
 import { isMac } from "./platform";
+import { openSettings, SETTINGS_OPEN_EVENT } from "./navigation";
+import type { SettingsTab } from "./navigation";
+import { Info, Menu as MenuIcon, ShieldCheck, TriangleAlert, X } from "lucide-react";
 
 type ProgressEvent = {
   id: string;
@@ -42,16 +45,15 @@ export default function App() {
   const [recording, setRecording] = useState(false);
   const [paused, setPaused] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [showSettings, setShowSettings] = useState(false);
+  // Открытый раздел настроек (вместо встречи); null — настройки закрыты.
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [levels, setLevels] = useState<TrackLevels>({ mic: 0, system: 0 });
   const [showImport, setShowImport] = useState(false);
   // Боковая панель как выезжающее меню на узких экранах (телефон).
   const [navOpen, setNavOpen] = useState(false);
-  // Соло-режим «я один»: запоминаем выбор между сессиями.
-  const [solo, setSolo] = useState(
-    () => localStorage.getItem("3uxo.solo.pref") === "1",
-  );
+  // Идёт запись заметки «для себя» (кнопка с микрофоном) — один голос.
+  const [solo, setSolo] = useState(false);
   // Состояние расшифровок по id — живёт на уровне приложения.
   const [trans, setTrans] = useState<Record<string, TranscribeState>>({});
   const transRef = useRef(trans);
@@ -63,11 +65,6 @@ export default function App() {
     const st = await api.recordingState();
     setRecording(st.recording);
     setPaused(st.paused);
-  }, []);
-
-  const changeSolo = useCallback((v: boolean) => {
-    setSolo(v);
-    localStorage.setItem("3uxo.solo.pref", v ? "1" : "0");
   }, []);
 
   useEffect(() => {
@@ -149,7 +146,15 @@ export default function App() {
   useAppMenu("bug", () => setBug({}));
 
   // Строка меню macOS.
-  useAppMenu("settings", () => setShowSettings(true));
+  useAppMenu("settings", () => openSettings("rec"));
+  useEffect(() => {
+    const on = (e: Event) => {
+      setNavOpen(false);
+      setSettingsTab((e as CustomEvent<SettingsTab>).detail ?? "rec");
+    };
+    window.addEventListener(SETTINGS_OPEN_EVENT, on);
+    return () => window.removeEventListener(SETTINGS_OPEN_EVENT, on);
+  }, []);
   useAppMenu("updates", () => void checkUpdates(true));
   useAppMenu("import", () => {
     if (!recording) setShowImport(true);
@@ -188,12 +193,13 @@ export default function App() {
   }, []);
 
   useAppMenu("solo", () => {
-    if (!recording) changeSolo(!solo);
+    if (!recording) void handleStart(true);
   });
 
   // Сброс таймера при старте новой записи (false → true).
   useEffect(() => {
     if (recording) setElapsed(0);
+    else setSolo(false);
   }, [recording]);
 
   // Таймер записи: тикает, пока идёт запись и она не на паузе.
@@ -334,12 +340,15 @@ export default function App() {
     }
   }, [tidyBusy, canName, tidyLocal, refresh, startTranscription]);
 
-  const handleStart = async () => {
+  const handleStart = async (note = false) => {
     try {
       const id = await api.startRecording();
-      // Помечаем встречу как соло, если включён режим «я один» (фронт читает это
-      // при расшифровке — ключ в стиле 3uxo.speakers.*/3uxo.labels.*).
-      if (solo && id) localStorage.setItem(`3uxo.solo.${id}`, "1");
+      // Заметку «для себя» помечаем соло (фронт читает это при расшифровке —
+      // ключ в стиле 3uxo.speakers.*/3uxo.labels.*).
+      if (note && id) localStorage.setItem(`3uxo.solo.${id}`, "1");
+      setSolo(note);
+      setSettingsTab(null);
+      setNavOpen(false);
       setRecording(true);
       setPaused(false);
     } catch (error) {
@@ -448,7 +457,7 @@ export default function App() {
         aria-label={navOpen ? "Закрыть меню" : "Меню"}
         onClick={() => setNavOpen((v) => !v)}
       >
-        {navOpen ? "✕" : "☰"}
+        {navOpen ? <X aria-hidden="true" /> : <MenuIcon aria-hidden="true" />}
       </button>
 
       <Sidebar
@@ -457,14 +466,13 @@ export default function App() {
         recording={recording}
         paused={paused}
         elapsed={elapsed}
-        solo={solo}
         progress={trans}
         open={navOpen}
-        onStart={handleStart}
+        onStart={() => void handleStart()}
+        onStartNote={() => void handleStart(true)}
         onStop={handleStop}
         onPause={handlePause}
         onResume={handleResume}
-        onSoloChange={changeSolo}
         onImport={() => {
           setNavOpen(false);
           setShowImport(true);
@@ -482,9 +490,10 @@ export default function App() {
         onDeleteFolder={(id) => listAction(() => api.deleteCollection(id), "Не удалось удалить папку")}
         onMove={(id, c) => listAction(() => api.setMeetingCollection(id, c), "Не удалось переложить встречу")}
         onMerge={handleMerge}
-        onOpenSettings={() => {
-          setNavOpen(false);
-          setShowSettings(true);
+        settings={settingsTab}
+        onSettings={(tab) => {
+          setSettingsTab(tab);
+          if (tab !== "rec" || settingsTab) setNavOpen(false);
         }}
       />
       {navOpen && (
@@ -493,8 +502,18 @@ export default function App() {
 
       <main className="content">
         {isMac && <div className="mac-drag" data-tauri-drag-region />}
-        {recording ? (
-          <RecordingMonitor levels={levels} solo={solo} />
+        {settingsTab ? (
+          <SettingsPage tab={settingsTab} onClose={() => setSettingsTab(null)} />
+        ) : recording ? (
+          <RecordingMonitor
+            levels={levels}
+            solo={solo}
+            paused={paused}
+            elapsed={elapsed}
+            onStop={handleStop}
+            onPause={handlePause}
+            onResume={handleResume}
+          />
         ) : selected ? (
           <MeetingView
             key={selected.id}
@@ -504,54 +523,34 @@ export default function App() {
               startTranscription(selected.id, speakerCount, soloFlag, totalVoices)
             }
             onMetaSaved={refresh}
+            collections={collections}
+            onMove={(c) => listAction(() => api.setMeetingCollection(selected.id, c), "Не удалось переложить встречу")}
+            onDelete={() => void listAction(() => handleDelete(selected.id), "Не удалось удалить встречу")}
           />
         ) : (
           <div className="empty">
-            <div className="empty-mark">
-              <span className="ripple-ring" />
-              <span className="ripple-ring d1" />
-              <span className="ripple-ring d2" />
-              <MemiroMark size={72} />
-            </div>
-            <h2>Выбери встречу</h2>
+            <MemiroMark size={56} />
+            <h2>{meetings.length ? "Выберите встречу" : "Здесь появятся ваши встречи"}</h2>
             <p>
-              Нажми «Начать запись», чтобы записать созвон, или выбери встречу
-              слева.
+              {meetings.length
+                ? "Откройте встречу из списка или начните новую запись."
+                : "Нажмите «Начать запись» перед звонком или импортируйте готовый аудиофайл."}
             </p>
-            <div className="privacy-card">
-              <svg
-                className="privacy-shield"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M12 3 4 6v5c0 5 3.4 8 8 10 4.6-2 8-5 8-10V6l-8-3Z" />
-                <path d="m9 12 2 2 4-4" />
-              </svg>
-              <div className="privacy-card-text">
-                <strong>Приватно по умолчанию</strong>
-                <p>
-                  Запись, расшифровка и разделение голосов выполняются{" "}
-                  <b>локально на вашем устройстве</b> — аудио и тексты никуда не
-                  загружаются. ИИ-функции (итоги, задачи, инструкции для ИИ) — по
-                  желанию и через
-                  ваш ключ. Открытый код.
-                </p>
-              </div>
-            </div>
+            <p className="empty-private">
+              <ShieldCheck aria-hidden="true" />
+              <span>
+                Запись, расшифровка и разделение голосов выполняются на этом компьютере. ИИ-функции
+                подключаются по желанию, через ваш ключ. Открытый код.
+              </span>
+            </p>
           </div>
         )}
       </main>
 
-      {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
       <div className="toast-stack">
       {recWarn && (
         <div className="toast warn" role="alert">
-          <span className="toast-icon">!</span>
+          <TriangleAlert className="toast-icon" aria-hidden="true" />
           <span>
             Запись идёт только с микрофона — голоса собеседников не записываются.
             <br />
@@ -560,7 +559,7 @@ export default function App() {
               <>
                 <br />
                 <button
-                  className="btn btn-sm toast-action"
+                  className="btn toast-action"
                   onClick={() => void api.openPrivacySettings("screen").catch(() => {})}
                 >
                   Открыть настройки macOS
@@ -569,28 +568,28 @@ export default function App() {
             )}
           </span>
           <button className="toast-close" onClick={() => setRecWarn(null)} aria-label="Закрыть">
-            ✕
+            <X aria-hidden="true" />
           </button>
         </div>
       )}
       {listNote && (
         <div className={listNote.warn ? "toast warn" : "toast"} role="status">
-          <span className="toast-icon">{listNote.warn ? "!" : "✦"}</span>
+          {listNote.warn ? <TriangleAlert className="toast-icon" aria-hidden="true" /> : <Info className="toast-icon" aria-hidden="true" />}
           <span>{listNote.text}</span>
           <button className="toast-close" onClick={() => setListNote(null)} aria-label="Закрыть">
-            ✕
+            <X aria-hidden="true" />
           </button>
         </div>
       )}
       {modelNote && (
         <div className="toast" role="status">
-          <span className="toast-icon">✦</span>
+          <Info className="toast-icon" aria-hidden="true" />
           <span>
             Модель ИИ на сервере обновилась: <b>{modelNote.from}</b> → <b>{modelNote.to}</b>.
             Memiro переключился на новую.
           </span>
           <button className="toast-close" onClick={() => setModelNote(null)} aria-label="Закрыть">
-            ✕
+            <X aria-hidden="true" />
           </button>
         </div>
       )}

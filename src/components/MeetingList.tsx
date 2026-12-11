@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { DragEvent } from "react";
 import { createPortal } from "react-dom";
+import { ChevronRight, Ellipsis, Folder, NotebookPen, PencilLine, Trash2 } from "lucide-react";
 import type { Collection, Meeting, TranscribeState } from "../types";
-import { formatClock } from "../util";
-import { groupMeetings } from "../library";
+import { humanDuration } from "../util";
+import { groupByDate, groupMeetings, meetingGist, whenLabel } from "../library";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { FolderItems } from "./FolderItems";
+import { Menu, MenuItem, MenuSeparator } from "./Menu";
 import { MeetingEditDialog } from "./MeetingEditDialog";
 import type { MeetingPatch } from "./MeetingEditDialog";
 
@@ -32,21 +35,6 @@ interface Props {
 
 const OPEN_KEY = "3uxo.folders.closed";
 
-function shortDate(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleDateString(undefined, {
-    day: "2-digit",
-    month: "short",
-  });
-}
-
-/// Первая строка заметки — подсказка в списке.
-function notePreview(notes?: string): string {
-  const line = (notes ?? "").split("\n").find((l) => l.trim()) ?? "";
-  return line.trim();
-}
-
 function loadClosed(): Set<string> {
   try {
     return new Set(JSON.parse(localStorage.getItem(OPEN_KEY) ?? "[]") as string[]);
@@ -72,39 +60,19 @@ export function MeetingList({
   onPick,
 }: Props) {
   const [confirmId, setConfirmId] = useState<string | null>(null);
-  const [menuId, setMenuId] = useState<string | null>(null);
-  // Меню «⋯» встречи в режиме «В папку…».
-  const [moveMenu, setMoveMenu] = useState(false);
-  const [folderMenu, setFolderMenu] = useState<string | null>(null);
+  // Открытое меню: встречи или папки; `move` — подменю «В папку».
+  const [menu, setMenu] = useState<{ kind: "meeting" | "folder"; id: string; move?: boolean } | null>(null);
+  const anchor = useRef<HTMLElement | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [confirmFolder, setConfirmFolder] = useState<Collection | null>(null);
   const [closed, setClosed] = useState<Set<string>>(() => loadClosed());
   const [dropOn, setDropOn] = useState<string | null>(null);
   const [edit, setEdit] = useState<{ id: string; focus: "title" | "notes" } | null>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  // Меню закрывается кликом мимо и по Esc.
-  useEffect(() => {
-    if (!menuId && !folderMenu) return;
-    const onDown = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuId(null);
-        setFolderMenu(null);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setMenuId(null);
-        setFolderMenu(null);
-      }
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [menuId, folderMenu]);
+  const closeMenu = () => setMenu(null);
+  const openMenu = (el: HTMLElement, kind: "meeting" | "folder", id: string) => {
+    anchor.current = el;
+    setMenu(menu?.id === id ? null : { kind, id });
+  };
 
   const toggleFolder = (id: string) => {
     const next = new Set(closed);
@@ -121,7 +89,7 @@ export function MeetingList({
   const { folders, loose } = groupMeetings(meetings, collections);
   const shownFolders = searching ? folders.filter((f) => f.meetings.length > 0) : folders;
   if (meetings.length === 0 && shownFolders.length === 0) {
-    return <p className="section-label">{searching ? "Ничего не найдено" : "Пока нет записей"}</p>;
+    return <p className="list-empty">{searching ? "Ничего не найдено" : "Пока нет записей"}</p>;
   }
   const editing = edit ? meetings.find((m) => m.id === edit.id) : undefined;
 
@@ -139,18 +107,20 @@ export function MeetingList({
     },
   });
 
-  const renderMeeting = (m: Meeting) => {
+  const renderMeeting = (m: Meeting, inFolder = false) => {
     const tr = progress?.[m.id];
-    const note = notePreview(m.notes);
+    const gist = meetingGist(m);
     const n = picking ? (pickNumber?.(m.id) ?? 0) : 0;
     const cls = picking ? (n ? "m-item picked" : "m-item") : m.id === activeId ? "m-item active" : "m-item";
     return (
-      <div key={m.id} className={menuId === m.id ? "m-row menu-open" : "m-row"}>
+      <div key={m.id} className={menu?.id === m.id ? "m-row menu-open" : "m-row"}>
         <button
+          type="button"
           className={cls}
           onClick={() => (picking ? onPick?.(m.id) : onSelect(m.id))}
           title={picking ? "Выбрать для объединения" : m.notes?.trim() ? m.notes : undefined}
           aria-pressed={picking ? n > 0 : undefined}
+          aria-current={!picking && m.id === activeId ? "true" : undefined}
           draggable={!picking && !!onMove}
           onDragStart={(e) => {
             e.dataTransfer.setData("text/x-memiro-meeting", m.id);
@@ -158,108 +128,44 @@ export function MeetingList({
           }}
         >
           {picking && <span className={n ? "m-pick on" : "m-pick"} aria-hidden="true">{n || ""}</span>}
-          <span className="m-title">{m.title}</span>
-          <span className="m-sub">
+          <span className="m-text">
+            <span className="m-top">
+              <span className="m-title">{m.title || "Без названия"}</span>
+              <time className="m-when" dateTime={m.created_at}>{whenLabel(m.created_at, inFolder)}</time>
+            </span>
             {tr?.running ? (
-              <span className="m-badge">● расшифровка {tr.percent}%</span>
+              <span className="m-sub m-run">
+                <span className="mini-bar" aria-hidden="true"><i style={{ width: `${tr.percent}%` }} /></span>
+                Расшифровка {Math.round(tr.percent)}%
+              </span>
             ) : (
-              <>
-                {shortDate(m.created_at)} · {formatClock(m.duration_secs)}
-              </>
+              <span className="m-sub">
+                <span>{humanDuration(m.duration_secs)}</span>
+                {gist && <span className="m-gist">{gist}</span>}
+                {!gist && m.status === "recorded" && <span className="m-gist">не расшифрована</span>}
+              </span>
             )}
           </span>
-          {note && <span className="m-note">{note}</span>}
         </button>
         {!picking && (
           <button
             type="button"
-            className="m-more"
+            className="icon-btn m-more"
             aria-label="Действия со встречей"
             aria-haspopup="menu"
-            aria-expanded={menuId === m.id}
+            aria-expanded={menu?.id === m.id}
             title="Переименовать, заметки, папка, удалить"
-            onClick={() => {
-              setMoveMenu(false);
-              setMenuId(menuId === m.id ? null : m.id);
-            }}
+            onClick={(e) => openMenu(e.currentTarget, "meeting", m.id)}
           >
-            ⋯
+            <Ellipsis aria-hidden="true" />
           </button>
-        )}
-        {menuId === m.id && (
-          <div className="m-menu" role="menu" ref={menuRef}>
-            {moveMenu ? (
-              <>
-                <div className="m-menu-title">В папку</div>
-                {collections.map((c) => (
-                  <button
-                    key={c.id}
-                    role="menuitemradio"
-                    aria-checked={m.collection === c.id}
-                    onClick={() => {
-                      setMenuId(null);
-                      if (m.collection !== c.id) void onMove?.(m.id, c.id);
-                    }}
-                  >
-                    📁 {c.name}
-                    {m.collection === c.id ? " ✓" : ""}
-                  </button>
-                ))}
-                {collections.length === 0 && <div className="m-menu-hint">Папок пока нет — создайте её кнопкой над списком.</div>}
-                {m.collection && (
-                  <button
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuId(null);
-                      void onMove?.(m.id, "");
-                    }}
-                  >
-                    ↩ Без папки
-                  </button>
-                )}
-              </>
-            ) : (
-              <>
-                <button
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuId(null);
-                    setEdit({ id: m.id, focus: "title" });
-                  }}
-                >
-                  ✎ Переименовать
-                </button>
-                <button
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuId(null);
-                    setEdit({ id: m.id, focus: "notes" });
-                  }}
-                >
-                  🗒 Заметки и детали
-                </button>
-                {onMove && (
-                  <button role="menuitem" onClick={() => setMoveMenu(true)}>
-                    📁 В папку…
-                  </button>
-                )}
-                <button
-                  role="menuitem"
-                  className="danger"
-                  onClick={() => {
-                    setMenuId(null);
-                    setConfirmId(m.id);
-                  }}
-                >
-                  🗑 Удалить встречу
-                </button>
-              </>
-            )}
-          </div>
         )}
       </div>
     );
   };
+
+  const menuMeeting = menu?.kind === "meeting" ? meetings.find((m) => m.id === menu.id) : undefined;
+  const menuFolder = menu?.kind === "folder" ? collections.find((c) => c.id === menu.id) : undefined;
 
   return (
     <>
@@ -267,7 +173,7 @@ export function MeetingList({
         const open = searching || !closed.has(c.id);
         return (
           <div key={c.id} className={dropOn === c.id ? "folder drop" : "folder"} {...dropProps(c.id)}>
-            <div className={folderMenu === c.id ? "folder-head menu-open" : "folder-head"}>
+            <div className={menu?.id === c.id ? "m-row folder-head menu-open" : "m-row folder-head"}>
               {renaming?.id === c.id ? (
                 <input
                   className="folder-input"
@@ -295,8 +201,8 @@ export function MeetingList({
                   onClick={() => toggleFolder(c.id)}
                   title={open ? "Свернуть папку" : "Развернуть папку"}
                 >
-                  <span className="folder-caret" aria-hidden="true">{open ? "▾" : "▸"}</span>
-                  <span className="folder-icon" aria-hidden="true">📁</span>
+                  <ChevronRight className={open ? "folder-caret open" : "folder-caret"} aria-hidden="true" />
+                  <Folder className="folder-icon" aria-hidden="true" />
                   <span className="folder-name">{c.name}</span>
                   <span className="folder-count">{inside.length}</span>
                 </button>
@@ -304,46 +210,23 @@ export function MeetingList({
               {!picking && renaming?.id !== c.id && (
                 <button
                   type="button"
-                  className="m-more"
+                  className="icon-btn m-more"
                   aria-label="Действия с папкой"
                   aria-haspopup="menu"
-                  aria-expanded={folderMenu === c.id}
+                  aria-expanded={menu?.id === c.id}
                   title="Переименовать или удалить папку"
-                  onClick={() => setFolderMenu(folderMenu === c.id ? null : c.id)}
+                  onClick={(e) => openMenu(e.currentTarget, "folder", c.id)}
                 >
-                  ⋯
+                  <Ellipsis aria-hidden="true" />
                 </button>
-              )}
-              {folderMenu === c.id && (
-                <div className="m-menu" role="menu" ref={menuRef}>
-                  <button
-                    role="menuitem"
-                    onClick={() => {
-                      setFolderMenu(null);
-                      setRenaming({ id: c.id, name: c.name });
-                    }}
-                  >
-                    ✎ Переименовать папку
-                  </button>
-                  <button
-                    role="menuitem"
-                    className="danger"
-                    onClick={() => {
-                      setFolderMenu(null);
-                      setConfirmFolder(c);
-                    }}
-                  >
-                    🗑 Удалить папку
-                  </button>
-                </div>
               )}
             </div>
             {open && (
               <div className="folder-body">
                 {inside.length === 0 ? (
-                  <div className="folder-empty">Перетащите сюда встречу или выберите «⋯ → В папку…»</div>
+                  <p className="folder-empty">Перетащите сюда встречу или выберите «В папку» в её меню.</p>
                 ) : (
-                  inside.map(renderMeeting)
+                  inside.map((m) => renderMeeting(m, true))
                 )}
               </div>
             )}
@@ -352,11 +235,93 @@ export function MeetingList({
       })}
 
       <div className={dropOn === "" ? "loose drop" : "loose"} {...dropProps("")}>
-        {loose.map(renderMeeting)}
+        {groupByDate(loose).map((g) => (
+          <section key={g.label}>
+            <h2 className="list-date">{g.label}</h2>
+            {g.meetings.map((m) => renderMeeting(m))}
+          </section>
+        ))}
       </div>
 
-      {/* Окна — порталом в body: у сайдбара backdrop-filter, и position:fixed
-          внутри него позиционировался бы относительно сайдбара, а не окна. */}
+      {menuMeeting && (
+        <Menu anchor={anchor.current} label="Действия со встречей" onClose={closeMenu}>
+          {menu?.move ? (
+            <FolderItems
+              meeting={menuMeeting}
+              collections={collections}
+              onBack={() => setMenu({ kind: "meeting", id: menuMeeting.id })}
+              onPick={(folder) => {
+                closeMenu();
+                if ((menuMeeting.collection ?? "") !== folder) void onMove?.(menuMeeting.id, folder);
+              }}
+            />
+          ) : (
+            <>
+              <MenuItem
+                icon={PencilLine}
+                onSelect={() => {
+                  closeMenu();
+                  setEdit({ id: menuMeeting.id, focus: "title" });
+                }}
+              >
+                Переименовать
+              </MenuItem>
+              <MenuItem
+                icon={NotebookPen}
+                onSelect={() => {
+                  closeMenu();
+                  setEdit({ id: menuMeeting.id, focus: "notes" });
+                }}
+              >
+                Заметки и участники
+              </MenuItem>
+              {onMove && (
+                <MenuItem icon={Folder} submenu onSelect={() => setMenu({ kind: "meeting", id: menuMeeting.id, move: true })}>
+                  В папку
+                </MenuItem>
+              )}
+              <MenuSeparator />
+              <MenuItem
+                icon={Trash2}
+                danger
+                onSelect={() => {
+                  closeMenu();
+                  setConfirmId(menuMeeting.id);
+                }}
+              >
+                Удалить встречу…
+              </MenuItem>
+            </>
+          )}
+        </Menu>
+      )}
+
+      {menuFolder && (
+        <Menu anchor={anchor.current} label="Действия с папкой" onClose={closeMenu}>
+          <MenuItem
+            icon={PencilLine}
+            onSelect={() => {
+              closeMenu();
+              setRenaming({ id: menuFolder.id, name: menuFolder.name });
+            }}
+          >
+            Переименовать папку
+          </MenuItem>
+          <MenuSeparator />
+          <MenuItem
+            icon={Trash2}
+            danger
+            onSelect={() => {
+              closeMenu();
+              setConfirmFolder(menuFolder);
+            }}
+          >
+            Удалить папку…
+          </MenuItem>
+        </Menu>
+      )}
+
+      {/* Окна — порталом в body: список прокручивается внутри боковой панели. */}
       {editing && edit && createPortal(
         <MeetingEditDialog
           meeting={editing}

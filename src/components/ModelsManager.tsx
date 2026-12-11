@@ -1,25 +1,26 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import type { ModelInfo } from "../types";
+import { Cell, Group } from "./ui";
 import { api } from "../api";
 
 /// Описание моделей распознавания для выбора.
 export const WHISPER_CHOICES: { id: string; title: string; note: string }[] = [
   {
     id: "parakeet-tdt-0.6b-v3",
-    title: "Parakeet v3 · NVIDIA",
-    note: "Рекомендуется: точный русский с пунктуацией, в разы быстрее, без видеокарты. 25 европейских языков · ~0.5 ГБ",
+    title: "Parakeet v3",
+    note: "Рекомендуется: точный русский с пунктуацией, в разы быстрее, работает без видеокарты.",
   },
   {
     id: "large-v3-turbo-q8_0",
     title: "Whisper Large v3 Turbo",
-    note: "Почти любой язык мира; быстро с видеокартой · ~0.9 ГБ",
+    note: "Почти любой язык мира, быстро с видеокартой.",
   },
-  { id: "large-v3-turbo", title: "Whisper Large v3 Turbo (полная)", note: "То же без сжатия, ~1.6 ГБ" },
-  { id: "large-v3", title: "Whisper Large v3", note: "Максимум качества, медленно без видеокарты, ~3.1 ГБ" },
-  { id: "medium", title: "Whisper Medium", note: "Прежняя модель по умолчанию, ~1.5 ГБ" },
-  { id: "small", title: "Whisper Small", note: "Для слабых компьютеров, ~0.5 ГБ" },
-  { id: "base", title: "Whisper Base", note: "Черновая, очень быстро, ~0.15 ГБ" },
+  { id: "large-v3-turbo", title: "Whisper Large v3 Turbo (полная)", note: "То же без сжатия." },
+  { id: "large-v3", title: "Whisper Large v3", note: "Максимум качества, медленно без видеокарты." },
+  { id: "medium", title: "Whisper Medium", note: "Прежняя модель по умолчанию." },
+  { id: "small", title: "Whisper Small", note: "Для слабых компьютеров." },
+  { id: "base", title: "Whisper Base", note: "Черновая, очень быстро." },
 ];
 
 export function formatBytes(n: number): string {
@@ -87,8 +88,8 @@ export function ModelsManager({ selected, onSelect }: Props) {
     if (downloading(id)) {
       return (
         <span className="model-progress">
-          <span className="progress small">
-            <span className="progress-bar" style={{ width: `${progress[id]}%` }} />
+          <span className="mini-bar" aria-hidden="true">
+            <i style={{ width: `${progress[id]}%` }} />
           </span>
           {Math.round(progress[id])}%
         </span>
@@ -97,19 +98,19 @@ export function ModelsManager({ selected, onSelect }: Props) {
     if (!m) return null;
     if (m.installed) {
       return (
-        <span className="model-actions">
-          <span className="model-ok">✓ скачана · {formatBytes(m.bytes)}</span>
+        <>
+          <span className="cell-value">{formatBytes(m.bytes)}</span>
           {canDelete && (
-            <button type="button" className="btn ghost small" onClick={() => remove(id)}>
+            <button type="button" className="btn" onClick={() => remove(id)}>
               Удалить
             </button>
           )}
-        </span>
+        </>
       );
     }
     return (
-      <button type="button" className="btn small" onClick={() => download(id)}>
-        Скачать · {formatBytes(m.bytes)}
+      <button type="button" className="btn" onClick={() => download(id)}>
+        Скачать, {formatBytes(m.bytes)}
       </button>
     );
   };
@@ -117,35 +118,37 @@ export function ModelsManager({ selected, onSelect }: Props) {
   const voices = info("voices");
 
   return (
-    <div className="models">
-      <div className="model-list" role="radiogroup" aria-label="Модель распознавания">
+    <Group
+      title="Модель"
+      foot={
+        status === null
+          ? "Статус моделей доступен в приложении (не в браузерном превью)."
+          : "Модель скачивается один раз и дальше работает без интернета."
+      }
+    >
+      <div role="radiogroup" aria-label="Модель распознавания">
         {WHISPER_CHOICES.map((c) => (
-          <label key={c.id} className={selected === c.id ? "model-row on" : "model-row"}>
-            <input
-              type="radio"
-              name="whisper-model"
-              checked={selected === c.id}
-              onChange={() => onSelect(c.id)}
-            />
-            <span className="model-text">
-              <span className="model-title">{c.title}</span>
-              <span className="hint">{c.note}</span>
-            </span>
-            {action(c.id, selected !== c.id)}
-          </label>
+          <div key={c.id} className="cell">
+            <label className="cell-text radio-cell">
+              <input
+                type="radio"
+                name="whisper-model"
+                checked={selected === c.id}
+                onChange={() => onSelect(c.id)}
+              />
+              <span>
+                <span className="cell-title">{c.title}</span>
+                <span className="cell-sub">{c.note}</span>
+              </span>
+            </label>
+            <div className="cell-end">{action(c.id, selected !== c.id)}</div>
+          </div>
         ))}
       </div>
-      <div className="model-row voices-model">
-        <span className="model-text">
-          <span className="model-title">Разделение голосов</span>
-          <span className="hint">pyannote + wespeaker · ~33 МБ · нужно для «кто говорит»</span>
-        </span>
+      <Cell title="Разделение голосов" sub="Нужно, чтобы понимать, кто говорит. 33 МБ">
         {voices && action("voices", false)}
-      </div>
-      {status === null && (
-        <p className="hint">Статус моделей доступен в приложении (не в браузерном превью).</p>
-      )}
-      {error && <div className="ai-error">{error}</div>}
-    </div>
+      </Cell>
+      {error && <div className="cell bad">{error}</div>}
+    </Group>
   );
 }
