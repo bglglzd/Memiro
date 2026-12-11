@@ -1863,6 +1863,11 @@ pub fn open_meeting_folder(app: AppHandle, state: tauri::State<AppState>, id: St
         return Err(AppError::NotFound(format!("папка встречи {id}")));
     }
     let shown = dir.to_string_lossy().to_string();
+    #[cfg(target_os = "linux")]
+    match show_folder_dbus(&dir) {
+        Ok(()) => return Ok(shown),
+        Err(e) => flog(&state.data_root, &format!("open folder: FileManager1.ShowFolders failed: {e}")),
+    }
     let merged = dir.join(service::MERGED_FILE);
     let res = if merged.exists() {
         app.opener().reveal_item_in_dir(&merged)
@@ -1876,6 +1881,24 @@ pub fn open_meeting_folder(app: AppHandle, state: tauri::State<AppState>, id: St
             .map_err(|e2| AppError::InvalidState(format!("не удалось открыть папку: {e}; {e2}")))?;
     }
     Ok(shown)
+}
+
+/// Linux: папка в файловом менеджере через D-Bus `FileManager1.ShowFolders`
+/// (Nautilus, Dolphin…). В песочнице xdg-open/gio запрещены, а этот вызов
+/// пропускает фильтр шины; вне песочницы — тот же путь, без чужих процессов.
+#[cfg(target_os = "linux")]
+fn show_folder_dbus(dir: &Path) -> Result<(), String> {
+    let uri = tauri::Url::from_directory_path(dir).map_err(|_| "путь не абсолютный".to_string())?;
+    let conn = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
+    conn.call_method(
+        Some("org.freedesktop.FileManager1"),
+        "/org/freedesktop/FileManager1",
+        Some("org.freedesktop.FileManager1"),
+        "ShowFolders",
+        &(vec![uri.as_str()], ""),
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 // ── Аудио-редактор (вырезание фрагментов) ───────────────────────────────────
