@@ -159,6 +159,10 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
   const [notice, setNotice] = useState("");
   // Прослушивание образца голоса: где остановиться.
   const stopAtRef = useRef<number | null>(null);
+  // ▶ нажали, пока запись ещё грузится (длинная встреча — сотни МБ): играть,
+  // как только она будет готова, а не падать с AbortError.
+  const wantPlayRef = useRef(false);
+  const [mediaReady, setMediaReady] = useState(false);
   const updateSpeakerSel = (v: string) => {
     setSpeakerSel(v);
     localStorage.setItem(`3uxo.speakers.${meeting.id}`, v);
@@ -320,6 +324,8 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
     setMicUrl("");
     setSysUrl("");
     setPlaying(false);
+    setMediaReady(false);
+    wantPlayRef.current = false;
     const take = (url: string, update: (u: string) => void) => {
       if (!alive) { releaseUrl(url); return; }
       urls.push(url);
@@ -403,25 +409,41 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
     [transcript],
   );
 
+  const startPlayback = () => {
+    const mic = micRef.current;
+    if (!mic) return;
+    void Promise.all([mic.play(), ...(sysUrl && sysRef.current ? [sysRef.current.play()] : [])])
+      .then(() => setPlaying(true))
+      .catch((e) => {
+        // Источник сменился, пока play() ждал (запись догрузилась) —
+        // сыграть, когда новая будет готова (onLoadedMetadata).
+        if (e instanceof DOMException && e.name === "AbortError") {
+          wantPlayRef.current = true;
+          return;
+        }
+        mic.pause();
+        sysRef.current?.pause();
+        setPlaying(false);
+        logError(`play ${meeting.id} (${mediaState(mic)})`, e);
+        setError(`Не удалось воспроизвести запись: ${String(e)}`);
+      });
+    setPlaying(true);
+  };
+
   const togglePlay = () => {
     stopAtRef.current = null;
     const mic = micRef.current;
     if (!mic) return;
     if (playing) {
+      wantPlayRef.current = false;
       mic.pause();
       sysRef.current?.pause();
       setPlaying(false);
-    } else {
-      void Promise.all([mic.play(), ...(sysUrl && sysRef.current ? [sysRef.current.play()] : [])])
-        .then(() => setPlaying(true))
-        .catch((e) => {
-          mic.pause();
-          sysRef.current?.pause();
-          setPlaying(false);
-          logError(`play ${meeting.id} (${mediaState(mic)})`, e);
-          setError(`Не удалось воспроизвести запись: ${String(e)}`);
-        });
+    } else if (!mediaReady) {
+      wantPlayRef.current = true;
       setPlaying(true);
+    } else {
+      startPlayback();
     }
   };
 
@@ -846,7 +868,7 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
               style={{ ["--p" as string]: `${pct}%` } as CSSProperties}
             />
             <div className="times">
-              <span>{clock(time)}</span>
+              <span>{playing && !mediaReady ? "Загружаю запись…" : clock(time)}</span>
               <span>{clock(duration)}</span>
             </div>
           </div>
@@ -946,8 +968,14 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
           onLoadedMetadata={() => {
             const d = micRef.current?.duration;
             if (d && Number.isFinite(d)) setDuration(d);
+            setMediaReady(true);
+            if (wantPlayRef.current) {
+              wantPlayRef.current = false;
+              startPlayback();
+            }
           }}
           onError={() => {
+            wantPlayRef.current = false;
             setPlaying(false);
             if (micUrl && micRef.current) logError(`audio ${meeting.id}`, mediaState(micRef.current));
             if (micUrl) setError("Не удалось загрузить звуковую дорожку.");
