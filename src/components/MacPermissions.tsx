@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
+import { Check } from "lucide-react";
+import { Cell, Group } from "./ui";
 import { api } from "../api";
 import type { MacPermissionsState, PermStatus } from "../types";
 
@@ -24,11 +26,6 @@ export function useMacPermissions(): [MacPermissionsState | null, () => void] {
   return [state, refresh];
 }
 
-function Dot({ status }: { status: PermStatus | undefined }) {
-  const cls = status === "granted" ? "perm-dot ok" : status === "denied" ? "perm-dot bad" : "perm-dot";
-  return <span className={cls} aria-hidden="true" />;
-}
-
 interface RowProps {
   title: string;
   hint: string;
@@ -39,23 +36,26 @@ interface RowProps {
 
 function PermRow({ title, hint, status, onRequest, onSettings }: RowProps) {
   return (
-    <div className="perm-row">
-      <Dot status={status} />
-      <div className="perm-text">
-        <div className="perm-title">{title}</div>
-        <div className="hint">{hint}</div>
+    <div className="cell">
+      <div className="cell-text">
+        <span className="cell-title">{title}</span>
+        <span className="cell-sub">{hint}</span>
       </div>
-      {status === "granted" ? (
-        <span className="perm-ok">✓ Разрешено</span>
-      ) : status === "denied" ? (
-        <button className="btn btn-sm" onClick={onSettings}>
-          Открыть настройки…
-        </button>
-      ) : (
-        <button className="btn btn-sm primary" onClick={onRequest}>
-          Разрешить
-        </button>
-      )}
+      <div className="cell-end">
+        {status === "granted" ? (
+          <span className="perm-ok">
+            <Check aria-hidden="true" /> Разрешено
+          </span>
+        ) : status === "denied" ? (
+          <button type="button" className="btn" onClick={onSettings}>
+            Открыть настройки…
+          </button>
+        ) : (
+          <button type="button" className="btn primary" onClick={onRequest}>
+            Разрешить
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -68,7 +68,7 @@ export function MacPermissionRows({ state, onChange }: { state: MacPermissionsSt
   return (
     <>
       <PermRow
-        title="Микрофон — ваш голос"
+        title="Микрофон: ваш голос"
         hint={
           state?.mic === "granted"
             ? "Ваш голос записывается в отдельную дорожку «Я»."
@@ -104,12 +104,14 @@ export function MacPermissionRows({ state, onChange }: { state: MacPermissionsSt
         onSettings={() => void api.openPrivacySettings("screen").catch(() => {})}
       />
       {asked && state?.system_audio === "unknown" && (
-        <p className="hint">
+        <p className="cell foot-cell">
+          <span>
           Если macOS не показала запрос —{" "}
           <button type="button" className="link-btn" onClick={() => void api.openPrivacySettings("screen").catch(() => {})}>
             откройте Настройки
           </button>{" "}
           и включите Memiro AI в «Запись экрана и системного звука».
+          </span>
         </p>
       )}
     </>
@@ -120,14 +122,15 @@ export function MacPermissionRows({ state, onChange }: { state: MacPermissionsSt
 export function MacPermissions({ onOpenSetup }: { onOpenSetup?: () => void }) {
   const [state, refresh] = useMacPermissions();
   return (
-    <div className="field mac-perms">
-      <label>Доступы macOS</label>
+    <Group title="Доступы macOS">
       <MacPermissionRows state={state} onChange={refresh} />
       {onOpenSetup && (
-        <button type="button" className="link-btn" onClick={onOpenSetup}>
-          Пошаговая подготовка Mac…
-        </button>
+        <Cell title="Пошаговая подготовка Mac">
+          <button type="button" className="btn" onClick={onOpenSetup}>
+            Открыть
+          </button>
+        </Cell>
       )}
-    </div>
+    </Group>
   );
 }

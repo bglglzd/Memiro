@@ -387,7 +387,8 @@ export function AudioEditor({ meeting, onClose, onApplied }: Props) {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
-      if (pending) return;
+      // Редактор открыт, но за ним настройки: клавиши не его.
+      if (pending || stageRef.current?.closest("[hidden]")) return;
       if (e.code === "Space") {
         // Пробел — штатная активация кнопки под фокусом; не отбираем её.
         if (el?.tagName === "BUTTON") return;
@@ -452,7 +453,7 @@ export function AudioEditor({ meeting, onClose, onApplied }: Props) {
       pauseAll();
       setTime(0);
       setNotice(
-        `Оригинал возвращён: ${clock(m.duration_secs)}. Если расшифровку делали после правок, обновите её («↻ Заново»).`,
+        `Оригинал возвращён: ${clock(m.duration_secs)}. Если расшифровку делали после правок, обновите её («Расшифровать заново»).`,
       );
       setVersion(Date.now());
       onApplied(m);
@@ -483,7 +484,7 @@ export function AudioEditor({ meeting, onClose, onApplied }: Props) {
   return (
     <div className="ae">
       <div className="ae-bar">
-        <button className="btn ghost ae-back" onClick={onClose}>
+        <button className="back" onClick={onClose}>
           <IconBack /> К встрече
         </button>
         <h2 className="ae-title">Правка аудио</h2>
@@ -502,9 +503,9 @@ export function AudioEditor({ meeting, onClose, onApplied }: Props) {
       </div>
 
       {error && (
-        <div className="ai-error error-banner">
+        <div className="banner" role="alert">
           <span>{error}</span>
-          <CopyLogButton className="btn ghost" />
+          <CopyLogButton className="btn" />
         </div>
       )}
       {notice && <p className="ae-notice">{notice}</p>}
@@ -533,7 +534,7 @@ export function AudioEditor({ meeting, onClose, onApplied }: Props) {
           <IconScissors /> Вырезать
         </button>
         <button
-          className="btn ghost"
+          className="btn"
           onClick={keepSelection}
           disabled={!sel || busy}
           title="Оставить только выделенное — обрезать всё остальное"
@@ -544,7 +545,7 @@ export function AudioEditor({ meeting, onClose, onApplied }: Props) {
         <span className="ae-div" />
 
         <button
-          className="btn ghost btn-sm"
+          className="btn quiet"
           onClick={() => setHist((h) => ({ ...h, i: Math.max(0, h.i - 1) }))}
           disabled={hist.i === 0 || busy}
           title="Шаг назад"
@@ -553,7 +554,7 @@ export function AudioEditor({ meeting, onClose, onApplied }: Props) {
           <IconUndo />
         </button>
         <button
-          className="btn ghost btn-sm"
+          className="btn quiet"
           onClick={() =>
             setHist((h) => ({ ...h, i: Math.min(h.list.length - 1, h.i + 1) }))
           }
@@ -564,7 +565,7 @@ export function AudioEditor({ meeting, onClose, onApplied }: Props) {
           <IconRedo />
         </button>
         <button
-          className="btn ghost btn-sm"
+          className="btn quiet"
           onClick={() => setCuts([])}
           disabled={cuts.length === 0 || busy}
           title="Убрать все вырезы"
@@ -590,7 +591,7 @@ export function AudioEditor({ meeting, onClose, onApplied }: Props) {
 
         <span className="ae-zoom">
           <button
-            className="btn ghost btn-sm"
+            className="btn quiet"
             onClick={() => setZoom(ZOOMS[Math.max(0, zoomIndex - 1)])}
             disabled={zoomIndex <= 0}
             title="Отдалить"
@@ -600,7 +601,7 @@ export function AudioEditor({ meeting, onClose, onApplied }: Props) {
           </button>
           <b>×{zoom}</b>
           <button
-            className="btn ghost btn-sm"
+            className="btn quiet"
             onClick={() =>
               setZoom(ZOOMS[Math.min(ZOOMS.length - 1, zoomIndex + 1)])
             }
@@ -640,7 +641,7 @@ export function AudioEditor({ meeting, onClose, onApplied }: Props) {
           <span className="ae-sellen">
             {(sel.end - sel.start).toFixed(1)} с
           </span>
-          <button className="btn ghost btn-sm" onClick={() => setSel(null)}>
+          <button className="btn quiet" onClick={() => setSel(null)}>
             Снять
           </button>
         </div>
@@ -761,7 +762,7 @@ export function AudioEditor({ meeting, onClose, onApplied }: Props) {
         <div className="spacer" />
         {hasOriginal && (
           <button
-            className="btn ghost"
+            className="btn"
             onClick={() => setPending("revert")}
             disabled={busy}
             title="Вернуть исходное аудио и расшифровку"

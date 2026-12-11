@@ -5,8 +5,8 @@ Thanks for helping improve Memiro!
 ## Before opening an issue
 
 - Search existing issues and pull requests first.
-- For a bug, include the Memiro version (Settings → footer), Windows version, exact
-  steps, expected and actual result. The log is in **Settings → Diagnostics → Copy log**.
+- For a bug, include the Memiro version (Settings → App), Windows version, exact
+  steps, expected and actual result. The log is in **Settings → App → Copy log**.
 - Never post API keys, private audio or unredacted transcripts in a public issue.
 
 ## Development setup

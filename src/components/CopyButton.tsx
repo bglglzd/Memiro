@@ -1,20 +1,17 @@
 import { useState } from "react";
+import { Check, Copy } from "lucide-react";
 import { copyToClipboard } from "../clipboard";
 
-/// Кнопка «скопировать в буфер» с галочкой-подтверждением. `text` — строка или
+/// Кнопка-значок «скопировать» с галочкой-подтверждением. `text` — строка или
 /// функция, дающая строку в момент клика (удобно для отложенной очистки Markdown).
 export function CopyButton({
   text,
-  className = "btn ghost",
-  label = "📋 Копировать",
-  doneLabel = "Скопировано ✓",
   title,
+  disabled = false,
 }: {
   text: string | (() => string);
-  className?: string;
-  label?: string;
-  doneLabel?: string;
-  title?: string;
+  title: string;
+  disabled?: boolean;
 }) {
   const [done, setDone] = useState(false);
 
@@ -27,13 +24,14 @@ export function CopyButton({
 
   return (
     <button
-      className={className}
-      onClick={copy}
-      title={title}
-      aria-label={title}
       type="button"
+      className={done ? "icon-btn done" : "icon-btn"}
+      onClick={() => void copy()}
+      title={done ? "Скопировано" : title}
+      aria-label={done ? "Скопировано" : title}
+      disabled={disabled}
     >
-      {done ? doneLabel : label}
+      {done ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
     </button>
   );
 }

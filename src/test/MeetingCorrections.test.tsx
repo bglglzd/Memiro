@@ -12,7 +12,6 @@ it("applies an explicit rule through the UI and refreshes stored text", async ()
   vi.mocked(api.removeMeetingFix).mockImplementation(async (id) => { setFixes(id, []); });
   const changed = vi.fn(); window.addEventListener(MEETING_TEXT_EVENT, changed);
   render(<MeetingCorrections id="synthetic" disabled={false} />);
-  await userEvent.click(screen.getByText("Сквозные исправления"));
   await userEvent.type(screen.getByRole("textbox", { name: "Как написано" }), "Термин");
   await userEvent.type(screen.getByRole("textbox", { name: "Как правильно" }), "$&");
   await userEvent.click(screen.getByRole("button", { name: "Исправить везде" }));
@@ -28,7 +27,6 @@ it("applies an explicit rule through the UI and refreshes stored text", async ()
 it("reports partial failure, reloads actual rules and enables retry", async () => {
   vi.mocked(api.applyMeetingFixes).mockRejectedValue(new Error("synthetic write failure"));
   render(<MeetingCorrections id="synthetic" disabled={false} />);
-  await userEvent.click(screen.getByText("Сквозные исправления"));
   await userEvent.type(screen.getByRole("textbox", { name: "Как написано" }), "Термин");
   await userEvent.click(screen.getByRole("button", { name: "Исправить везде" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Часть текстов могла сохраниться");

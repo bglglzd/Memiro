@@ -267,30 +267,38 @@ Ollama), `ai::pick_model` (настроенная → ближайшая по п
 
 ## 4. Фронтенд (`src/`)
 
-- **Дизайн-система Memiro** (`App.css`): CSS-токены на `:root`/`[data-theme]`
-  (светлая/тёмная). Палитра: `--brand-grad` (сине-бирюзовый), `--teal`
-  (приватность), `--record` (запись), `--violet` (ИИ/спикер-3), `--spk-0..5`
-  (аватары спикеров). Шрифты: **Manrope** (заголовки/лого, `--font-display`) +
-  **Golos Text** (UI, `--font-ui`) + JetBrains Mono. Keyframes: `ripple` (кольца-
-  эхо), `recpulse`, `blink`, `wv` (эквалайзер).
-- **`MemiroMark.tsx`** — фирменный знак (ухо), градиент по теме. Лок-ап в сайдбаре:
-  знак + `memiro` с плашкой `AI` (`.brand-ai`) │ `память ваших встреч`.
-- **Аудио-редактор**: `AudioEditor` (отдельный полноэкранный режим из плеера
-  встречи — волна громкости по дорожкам, выделение протяжкой, вырезы, зум,
-  предпрослушивание без вырезов, «Применить»/«Вернуть оригинал»), `WaveLane`
-  (одна дорожка), `audioedit.ts` (вырезы/линейка/путь волны — чистые функции).
-- Компоненты: `Sidebar`, `RecordButton`, `MeetingList`, `MeetingView`,
-  `TranscriptView` (лента с аватарами-инициалами), `AiPanel` (pill «ИИ · ваш
-  ключ»), `SettingsModal` (раскрывающиеся секции: Запись/хоткей, Авто-запись,
-  Распознавание, ИИ, Диагностика; версия в футере), `ImportModal`, `HotkeyCapture`,
-  `CopyLogButton`, `Markdown`.
+- **Дизайн-система (v0.16)** — один язык на всех платформах, по мотивам iOS/macOS:
+  сгруппированные карточки, сегментированные переключатели, листы, меню «⋯»,
+  линейные иконки `lucide-react` (эмодзи и знаки-иконки в интерфейс не добавлять),
+  без градиентов и свечения. Токены — на `:root`/`[data-theme]` в `App.css`
+  (`--page/--cell/--side/--fill/--sep/--text/--accent/--rec/--spk-0..5`). Цвет несёт
+  смысл: синий — действие и «Я», красный — запись и удаление, `--spk-1..5` —
+  собеседники. Цвет голоса — только через `speakerTones()` (`speakers.ts`): он один в
+  ленте, волне плеера и «Голосах». Шрифт — Inter (в сборке), на Mac — системный SF.
+- Общие детали: `ui.tsx` (`Switch`, `Segmented`, `Group`, `Cell`, `Sheet` — лист с
+  Esc/фокусом), `Menu.tsx` (`Menu`/`MenuItem`/`MenuBack`, порталом в body, стрелки).
+  Новые экраны собирать из них.
+- **`MemiroMark.tsx`** — фирменный знак (ухо): стартовый экран, «О приложении», MacSetup.
+- **Экран встречи** (`MeetingView`): шапка (название правится на месте, строка под ним
+  открывает `MeetingEditDialog`), плеер `PlayerBar` (волна: вверх «Я», вниз
+  собеседники; логика — `waveform.ts`), вкладки «Итоги» (`AiPanel`) / «Стенограмма»
+  (`TranscriptView`, пузыри) / «Голоса» (`SpeakersPanel`), всё остальное — в «⋯».
+  Вкладки не размонтируются (`hidden`) — черновики и ответ ИИ не теряются. С
+  подключённым ИИ открываются «Итоги», без него — «Стенограмма».
+- **Запись**: низ `Sidebar` — `RecordButton` («Начать запись» и микрофон «заметка для
+  себя» = соло; во время записи — время, пауза, стоп), экран — `RecordingMonitor`.
+- **Настройки** — страница `SettingsPage` (разделы «Запись / Распознавание / ИИ /
+  Приложение», навигация в боковой панели). Сохраняются сразу, поверх свежих
+  `getSettings()`; открыть из любого места — `openSettings(tab)` (`navigation.ts`).
+- **Аудио-редактор**: `AudioEditor` (⋯ → «Вырезать из записи…»: волна по дорожкам,
+  выделение протяжкой, вырезы, зум, предпрослушивание, «Применить»/«Вернуть
+  оригинал»), `WaveLane` (одна дорожка), `audioedit.ts` (чистые функции).
 - Состояние: `settings.ts` (localStorage `3uxo.settings`), `theme.ts`, `labels.ts`,
   `api.ts` (обёртки `invoke`). Тема применяется до рендера (`initTheme`).
 - **macOS-вид (v0.9)**: `platform.ts` ставит `data-platform="macos"` до рендера;
   в конце `App.css` — слой `:root[data-platform="macos"]` (Apple HIG: шрифт SF,
   прозрачное окно + нативная вибрация `windowEffects: sidebar` под сайдбаром,
-  «светофор» в сайдбаре, полосы `.mac-drag` с `data-tauri-drag-region`, контролы
-  13 pt). Знак, градиенты и цвета спикеров — те же. Подписи сочетаний —
+  «светофор» в сайдбаре, полосы `.mac-drag` с `data-tauri-drag-region`). Подписи сочетаний —
   `formatAccel`/`accelKeys` (⌘⇧R), хоткей по умолчанию — `defaultHotkey()`.
   Строка меню macOS (`setup_mac_menu` в lib.rs) шлёт `app-menu` → `appmenu.ts`
   (`useAppMenu`). Окно/бандл Mac — `src-tauri/tauri.macos.conf.json`
@@ -298,10 +306,10 @@ Ollama), `ai::pick_model` (настроенная → ближайшая по п
   ad-hoc подпись), `Info.plist`, `Entitlements.plist`. Собирать Mac только через
   `npm run tauri` — CLI сам включает фичу `macos-private-api`. Тема окна
   синхронизируется с темой приложения (`theme.ts` → `setTheme`, право
-  `core:window:allow-set-theme`): иначе вибрация берёт системную тему. Варианты
-  `.btn.primary/.danger` в mac-слое переопределяются явно (общий mac-фон кнопки
-  специфичнее). Тосты — под модальными окнами (z-index 45 < 50).
-- Экспорт (v0.8): одна кнопка «⬇ Экспорт» → `ExportModal`: Word (.docx — свой
+  `core:window:allow-set-theme`): иначе вибрация берёт системную тему. «Как в
+  системе» = ключа `3uxo.theme` нет, окну передаётся `null`. Тосты — под листами
+  (z-index 45 < 60), меню — над ними (70).
+- Экспорт (v0.8): одна кнопка в шапке встречи → `ExportModal`: Word (.docx — свой
   генератор `docx.ts`, без зависимостей), Markdown, TXT, субтитры SRT; в документ
   складываются стенограмма (опц. таймкоды) + выбранные ИИ-отчёты.
 - **ИИ для качества расшифровки (v0.14.0)**: ИИ-корректура — `core/src/aifix.rs`
@@ -311,7 +319,7 @@ Ollama), `ai::pick_model` (настроенная → ближайшая по п
   (бэкап `transcript.before_ai.json`, событие `ai-fix-progress`),
   `ai_correction_available`, `revert_ai_correction`; фронт —
   `aiauto.ts::runAutoCorrect` (после `refine_transcript`, `aiAuto.correct`),
-  кнопка ✨ и плашка «Вернуть как было» в `MeetingView`. Распознавание на
+  ⋯ → «Исправить текст с ИИ» и плашка «Вернуть как было» в `MeetingView`. Распознавание на
   сервере — `core/src/cloud_asr.rs` (`/audio/transcriptions`, multipart,
   куски ≤ 10 мин в паузах, `verbose_json` → иначе `json`), `ServerAsr` в
   `load_asr` при `TranscribeOptions.cloud` (`settings.whisper.engine =
@@ -322,7 +330,7 @@ Ollama), `ai::pick_model` (настроенная → ближайшая по п
   `delete_collection` (встречи остаются)/`set_meeting_collection`; фронт —
   `src/library.ts` (`groupMeetings`, `mergeOrder`, `toggleSelected`),
   `MeetingList` (папки, «⋯ → В папку…», перетаскивание, свёрнутые —
-  localStorage `3uxo.folders.closed`), `Sidebar` (кнопки над списком, панель
+  localStorage `3uxo.folders.closed`), `Sidebar` (меню «⋯» над списком, панель
   объединения 1/2/3 · «По времени»). Объединение — `core/src/merge.rs`
   (`merge_meetings`: две дорожки дополняются тишиной до общей длины, 1 с паузы;
   есть импорт — одна дорожка `audio.wav`; расшифровки сшиваются, если есть у
@@ -335,8 +343,8 @@ Ollama), `ai::pick_model` (настроенная → ближайшая по п
   (`sanitize` — убирает пути с именем, ключи, токены, e-mail; `issueUrl` —
   заполненная форма `.github/ISSUE_TEMPLATE/app_report.yml`, заголовок `[app] …`,
   ссылка ≤ 7600 символов; «Мои отчёты» — localStorage `3uxo.bugreports`). Открыть
-  из любого места — `openBugReport(prefill)` (событие `memiro-bug-report`): кнопка 🐞
-  в футере сайдбара, Настройки → «Ошибки и диагностика», трей и Справка на Mac
+  из любого места — `openBugReport(prefill)` (событие `memiro-bug-report`): меню «⋯»
+  над списком, Настройки → «Приложение», трей и Справка на Mac
   (`app-menu` `bug`), баннеры ошибок в `MeetingView`/`AiPanel`. Версия ОС —
   команда `system_info`. Разбор: еженедельный routine в сессии Claude — issues
   `[app]`/`bug` → дубли/уточнения → исправления PR → релиз патча (docs/RELEASE.md).

@@ -24,6 +24,14 @@
   (ScreenCaptureKit) on a real call, the screen-recording permission flow, the menu bar,
   the translucent window and updates — compiled and bundled by CI, not yet run by users.
 
+- **New in 0.15 — checked on a real Ubuntu machine:** recording through PipeWire, playback,
+  Vulkan recognition, voice separation and naming old recordings by content. Not yet tested by
+  users: automatic transcription after a call on Windows and macOS.
+
+- **New in 0.16:** the new interface is checked in the browser preview with sample data (both
+  themes, 1120×720 and 800×600). The macOS layer (translucent sidebar, window dragging) is not
+  yet checked on a real Mac.
+
 - **New in 0.11:** «Report a bug» on real Windows/macOS (browser opens the prefilled GitHub
   form, OS version via `system_info`), the macOS window following the app theme (sidebar
   material) and the restored primary-button colors — checked in the browser preview with a

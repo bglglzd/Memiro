@@ -1,11 +1,8 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { getVersion } from "@tauri-apps/api/app";
-// Локальные шрифты (бандлятся в сборку, без CDN/утечек).
-// Memiro: заголовки/лого — Manrope 800; интерфейс/текст — Golos Text.
-import "@fontsource-variable/manrope";
-import "@fontsource-variable/golos-text";
-import "@fontsource-variable/jetbrains-mono";
+// Шрифт — внутри сборки, без CDN: Inter на Windows и Linux; на macOS — системный SF.
+import "@fontsource-variable/inter";
 import App from "./App";
 import "./App.css";
 import { logError, logInfo, setAppInfo } from "./log";

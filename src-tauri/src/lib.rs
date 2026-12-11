@@ -214,7 +214,7 @@ fn setup_mac_menu(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // Без акселератора: ⌘⇧R уже занят глобальным хоткеем (иначе двойной
     // переключатель, когда окно в фокусе).
     let record = MenuItemBuilder::with_id("record", "Начать или остановить запись").build(app)?;
-    let solo = MenuItemBuilder::with_id("solo", "Заметка · я один").build(app)?;
+    let solo = MenuItemBuilder::with_id("solo", "Записать заметку для себя").build(app)?;
     let import = MenuItemBuilder::with_id("import", "Импорт записи…")
         .accelerator("Cmd+O")
         .build(app)?;

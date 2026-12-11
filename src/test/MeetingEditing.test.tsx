@@ -18,6 +18,12 @@ const call = vi.mocked(invoke);
 const segment = (text: string, at = 0) => ({ speaker: "spk0", start_secs: at, end_secs: at + 1, text });
 const meeting = (id: string) => ({ id, created_at: "2026-01-01T00:00:00Z", title: "Synthetic meeting", participants: "", topic: "", duration_secs: 4, folder: id, status: "transcribed", source: "recorded", notes: "", collection: "" });
 
+// «Заменить слово везде…» — в меню встречи.
+async function openFixes() {
+  await userEvent.click(screen.getByRole("button", { name: "Действия с этой встречей" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Заменить слово везде…" }));
+}
+
 beforeEach(() => { localStorage.clear(); call.mockReset(); });
 afterEach(cleanup);
 
@@ -64,7 +70,7 @@ it("rejects an inline draft whose original text changed after editing opened", a
   await userEvent.click(screen.getAllByRole("button", { name: "Исправить текст реплики" })[0]);
   await userEvent.clear(screen.getByDisplayValue("Alpha"));
   await userEvent.type(screen.getByPlaceholderText("Что было сказано…"), "Manual conflicting");
-  await userEvent.click(screen.getByText("Сквозные исправления"));
+  await openFixes();
   await userEvent.type(screen.getByRole("textbox", { name: "Как написано" }), "Alpha");
   await userEvent.type(screen.getByRole("textbox", { name: "Как правильно" }), "Correct");
   await userEvent.click(screen.getByRole("button", { name: "Исправить везде" }));
@@ -97,7 +103,7 @@ it.each(["middle", "end"])("preserves saved phrases and a recoverable %s inserti
   const insertionIndex = position === "middle" ? 0 : 1;
   await userEvent.click(screen.getAllByRole("button", { name: "Добавить реплику после этой" })[insertionIndex]);
   await userEvent.type(screen.getByPlaceholderText("Впишите, что слышно в записи…"), "New manual phrase");
-  await userEvent.click(screen.getByText("Сквозные исправления"));
+  await openFixes();
   await userEvent.type(screen.getByRole("textbox", { name: "Как написано" }), "Alpha");
   await userEvent.type(screen.getByRole("textbox", { name: "Как правильно" }), "Correct");
   await userEvent.click(screen.getByRole("button", { name: "Исправить везде" }));
@@ -136,13 +142,13 @@ it("preserves a pending correction while changing only the speaker", async () =>
   });
   render(<MeetingView meeting={meeting(id)} onTranscribe={vi.fn()} onMetaSaved={vi.fn()} />);
   await screen.findByRole("button", { name: "Редактировать расшифровку" });
-  await userEvent.click(screen.getByText("Сквозные исправления"));
+  await openFixes();
   await userEvent.type(screen.getByRole("textbox", { name: "Как написано" }), "Alpha");
   await userEvent.type(screen.getByRole("textbox", { name: "Как правильно" }), "Correct");
   await userEvent.click(screen.getByRole("button", { name: "Исправить везде" }));
   await waitFor(() => expect(saves).toBe(1));
   await userEvent.click(screen.getAllByTitle("Сменить говорящего")[0]);
-  await userEvent.click(screen.getByRole("menuitem", { name: "＋ Новый голос" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Новый голос" }));
   await act(async () => { release(); });
   await screen.findByRole("status");
   await waitFor(() => expect(saves).toBe(2));

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Sheet } from "./ui";
 import type { Meeting } from "../types";
 import { modEnter } from "../platform";
 
@@ -44,18 +45,14 @@ export function MeetingEditDialog({ meeting, focus = "title", onSave, onCancel }
   };
 
   return (
-    <div className="overlay" onClick={onCancel}>
+    <Sheet label="Изменить встречу" className="edit-meeting-modal" onClose={onCancel}>
       <div
-        className="modal edit-meeting-modal"
-        role="dialog"
-        aria-label="Изменить встречу"
-        onClick={(e) => e.stopPropagation()}
+        className="sheet-body"
         onKeyDown={(e) => {
-          if (e.key === "Escape") onCancel();
           if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void save();
         }}
       >
-        <h2>Встреча</h2>
+        <h2>О встрече</h2>
         <div className="field">
           <label htmlFor="em-title">Название</label>
           <input id="em-title" value={f.title} onChange={set("title")} autoFocus={focus === "title"} />
@@ -63,7 +60,7 @@ export function MeetingEditDialog({ meeting, focus = "title", onSave, onCancel }
         <div className="field-row">
           <div className="field">
             <label htmlFor="em-part">Участники</label>
-            <input id="em-part" value={f.participants} onChange={set("participants")} placeholder="Участник Б, Участник А" />
+            <input id="em-part" value={f.participants} onChange={set("participants")} placeholder="Юлия, Антон" />
           </div>
           <div className="field">
             <label htmlFor="em-topic">Тема</label>
@@ -78,23 +75,22 @@ export function MeetingEditDialog({ meeting, focus = "title", onSave, onCancel }
             onChange={set("notes")}
             rows={6}
             autoFocus={focus === "notes"}
-            placeholder="Что важно помнить: контекст, договорённости, ссылки, к кому вернуться…"
+            placeholder="Контекст, договорённости, ссылки"
           />
           <span className="hint">Первая строка заметки видна в списке встреч; по заметкам работает поиск.</span>
         </div>
-        {error && <div className="ai-error">{error}</div>}
-        <div className="modal-actions">
+        {error && <div className="banner" role="alert">{error}</div>}
+        <div className="sheet-foot">
           <span className="hint">{modEnter()} — сохранить</span>
-          <div className="modal-actions-btns">
-            <button className="btn ghost" onClick={onCancel} disabled={saving}>
+          <span className="spacer" />
+            <button className="btn" onClick={onCancel} disabled={saving}>
               Отмена
             </button>
             <button className="btn primary" onClick={save} disabled={saving}>
               {saving ? "Сохраняю…" : "Сохранить"}
             </button>
-          </div>
         </div>
       </div>
-    </div>
+    </Sheet>
   );
 }

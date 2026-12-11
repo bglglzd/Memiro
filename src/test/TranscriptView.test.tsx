@@ -105,11 +105,11 @@ describe("TranscriptView inline edit and gaps", () => {
       />,
     );
     expect(screen.getByText(/Пропуск 0:01–0:06/)).toBeTruthy();
-    await userEvent.click(screen.getByText("▶ Послушать"));
+    await userEvent.click(screen.getByText("Послушать"));
     expect(onPlayRange).toHaveBeenCalledWith(1, 6);
-    await userEvent.click(screen.getByText("↻ Распознать"));
+    await userEvent.click(screen.getByText("Распознать"));
     expect(onRecognizeGap).toHaveBeenCalledWith(gap);
-    await userEvent.click(screen.getByText("＋ Дописать"));
+    await userEvent.click(screen.getByText("Дописать"));
     expect(onAddManual).toHaveBeenCalledWith(gap);
     expect(await screen.findByPlaceholderText("Что было сказано…")).toBeTruthy();
   });

@@ -1,13 +1,18 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Bug, Ellipsis, FolderPlus, Import, Merge, Search, Settings, X } from "lucide-react";
 import type { Collection, Meeting, TranscribeState } from "../types";
 import { mergeOrder, toggleSelected } from "../library";
-import { getTheme, setTheme, type Theme } from "../theme";
+import { getTheme, setTheme } from "../theme";
 import { RecordButton } from "./RecordButton";
 import { MeetingList } from "./MeetingList";
-import { MemiroMark } from "./MemiroMark";
+import { Menu, MenuItem, MenuSeparator } from "./Menu";
+import { Segmented } from "./ui";
+import { SettingsNav } from "./SettingsPage";
+import type { SettingsTab } from "../navigation";
 import type { MeetingPatch } from "./MeetingEditDialog";
 import { useAppMenu } from "../appmenu";
-import { isMac } from "../platform";
+import { formatAccel, isMac } from "../platform";
+import { getSettings, SETTINGS_EVENT } from "../settings";
 import { openBugReport } from "../bugreport";
 
 interface Props {
@@ -16,19 +21,20 @@ interface Props {
   recording: boolean;
   paused: boolean;
   elapsed: number;
-  solo: boolean;
   progress: Record<string, TranscribeState>;
   open?: boolean;
   onStart: () => void;
+  onStartNote: () => void;
   onStop: () => void;
   onPause: () => void;
   onResume: () => void;
-  onSoloChange: (v: boolean) => void;
   onImport: () => void;
   onSelect: (id: string) => void;
   onDelete: (id: string) => void;
   onEdit: (id: string, patch: MeetingPatch) => void | Promise<void>;
-  onOpenSettings: () => void;
+  /// Открытый раздел настроек; null — список встреч.
+  settings: SettingsTab | null;
+  onSettings: (tab: SettingsTab | null) => void;
   collections: Collection[];
   onCreateFolder: (name: string) => void | Promise<void>;
   onRenameFolder: (id: string, name: string) => void | Promise<void>;
@@ -42,9 +48,9 @@ interface Props {
 
 export function Sidebar(p: Props) {
   const [q, setQ] = useState("");
-  const [theme, setThemeState] = useState<Theme>(() => getTheme());
-
   const searchRef = useRef<HTMLInputElement>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const [menu, setMenu] = useState(false);
   // Новая папка: поле имени над списком.
   const [newFolder, setNewFolder] = useState<string | null>(null);
   // Объединение записей: выбранные (в порядке нажатия) и порядок склейки.
@@ -67,14 +73,28 @@ export function Sidebar(p: Props) {
     }
   };
 
-  const pickTheme = (t: Theme) => {
-    setTheme(t);
-    setThemeState(t);
-  };
+  const [hotkey, setHotkey] = useState(() => getSettings().hotkey);
+  useEffect(() => {
+    const on = () => setHotkey(getSettings().hotkey);
+    window.addEventListener(SETTINGS_EVENT, on);
+    return () => window.removeEventListener(SETTINGS_EVENT, on);
+  }, []);
 
   // Строка меню macOS: ⌘F — поиск, «Вид → тема».
-  useAppMenu("find", () => searchRef.current?.focus());
-  useAppMenu("theme", () => pickTheme(getTheme() === "dark" ? "light" : "dark"));
+  const focusSearch = useRef(false);
+  useAppMenu("find", () => {
+    if (p.settings) {
+      focusSearch.current = true;
+      p.onSettings(null);
+    } else searchRef.current?.focus();
+  });
+  useEffect(() => {
+    if (!p.settings && focusSearch.current) {
+      focusSearch.current = false;
+      searchRef.current?.focus();
+    }
+  }, [p.settings]);
+  useAppMenu("theme", () => setTheme(getTheme() === "dark" ? "light" : "dark"));
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -86,163 +106,157 @@ export function Sidebar(p: Props) {
     );
   }, [p.meetings, q]);
 
+  const recordBar = (
+    <RecordButton
+      recording={p.recording}
+      paused={p.paused}
+      elapsed={p.elapsed}
+      hotkey={formatAccel(hotkey)}
+      onStart={p.onStart}
+      onStartNote={p.onStartNote}
+      onStop={p.onStop}
+      onPause={p.onPause}
+      onResume={p.onResume}
+    />
+  );
+  const cls = p.open ? "sidebar open" : "sidebar";
+
+  if (p.settings) {
+    return (
+      <aside className={cls}>
+        {isMac && <div className="mac-drag" data-tauri-drag-region />}
+        <SettingsNav tab={p.settings} onTab={p.onSettings} onBack={() => p.onSettings(null)} />
+        {p.recording && recordBar}
+      </aside>
+    );
+  }
+
+  const tidy = p.tidy && (p.tidy.transcribe > 0 || p.tidy.name > 0 || p.tidy.busy) ? p.tidy : null;
+
   return (
-    <aside className={p.open ? "sidebar open" : "sidebar"}>
+    <aside className={cls}>
       {isMac && <div className="mac-drag" data-tauri-drag-region />}
-      <div className="brand">
-        <MemiroMark size={26} />
-        <div className="brand-lockup">
-          <span className="brand-word">
-            memiro<span className="brand-ai">AI</span>
-          </span>
-          <span className="brand-divider" />
-          <span className="brand-desc">
-            память
-            <br />
-            ваших встреч
-          </span>
-        </div>
-      </div>
-
-      <RecordButton
-        recording={p.recording}
-        paused={p.paused}
-        elapsed={p.elapsed}
-        onStart={p.onStart}
-        onStop={p.onStop}
-        onPause={p.onPause}
-        onResume={p.onResume}
-      />
-
-      {!p.recording && (
+      <header className="side-head">
+        <h1>Встречи</h1>
+        <button type="button" className="icon-btn" onClick={p.onImport} title="Импорт записи" aria-label="Импорт записи">
+          <Import aria-hidden="true" />
+        </button>
         <button
           type="button"
-          className={p.solo ? "side-btn toggle on" : "side-btn toggle"}
-          aria-pressed={p.solo}
-          onClick={() => p.onSoloChange(!p.solo)}
-          title="Заметка для себя: записывается только ваш микрофон, один голос «Я»"
+          ref={moreRef}
+          className="icon-btn"
+          onClick={() => setMenu((v) => !v)}
+          title="Новая папка, объединить записи"
+          aria-label="Ещё"
+          aria-haspopup="menu"
+          aria-expanded={menu}
         >
-          <svg
-            className="btn-icon"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <circle cx="12" cy="7.5" r="3.5" />
-            <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7" />
-          </svg>
-          Заметка · я один
-          <span className="side-btn-state" aria-hidden="true">
-            {p.solo ? "✓" : ""}
-          </span>
+          <Ellipsis aria-hidden="true" />
         </button>
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={() => p.onSettings("rec")}
+          title="Настройки"
+          aria-label="Настройки"
+        >
+          <Settings aria-hidden="true" />
+        </button>
+      </header>
+      {menu && (
+        <Menu anchor={moreRef.current} label="Действия со списком" onClose={() => setMenu(false)}>
+          <MenuItem
+            icon={FolderPlus}
+            onSelect={() => {
+              setMenu(false);
+              setNewFolder("");
+            }}
+          >
+            Новая папка
+          </MenuItem>
+          <MenuItem
+            icon={Merge}
+            disabled={p.meetings.length < 2}
+            title="Запись прерывали и продолжали: сшить части в один разговор"
+            onSelect={() => {
+              setMenu(false);
+              setPicking(true);
+              setPicked([]);
+            }}
+          >
+            Объединить записи…
+          </MenuItem>
+          <MenuSeparator />
+          <MenuItem
+            icon={Bug}
+            onSelect={() => {
+              setMenu(false);
+              openBugReport();
+            }}
+          >
+            Сообщить об ошибке…
+          </MenuItem>
+        </Menu>
       )}
 
-      <button className="side-btn" onClick={p.onImport}>
-        <svg
-          className="btn-icon"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.8"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M12 3v11" />
-          <path d="m8 10.5 4 4 4-4" />
-          <path d="M5 20h14" />
-        </svg>
-        Импорт записи
-      </button>
-
-      <div className="search">
+      <label className="search">
+        <Search aria-hidden="true" />
         <input
           ref={searchRef}
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Поиск встреч"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setQ("");
+          }}
+          placeholder="Поиск"
+          aria-label="Поиск встреч"
         />
-      </div>
+        {q && (
+          <button type="button" className="search-clear" onClick={() => setQ("")} aria-label="Очистить поиск">
+            <X aria-hidden="true" />
+          </button>
+        )}
+      </label>
 
       <div className="meetings">
-        <div className="meetings-head">
-          <div className="section-label">Встречи</div>
-          {!picking && (
-            <>
-              <button
-                type="button"
-                className="head-btn"
-                onClick={() => setNewFolder("")}
-                title="Новая папка — собирайте в неё встречи по теме"
-                aria-label="Новая папка"
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-                  <path d="M12 11v5M9.5 13.5h5" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                className="head-btn"
-                onClick={() => {
-                  setPicking(true);
-                  setPicked([]);
-                }}
-                disabled={p.meetings.length < 2}
-                title="Объединить записи в один разговор (запись прерывали и продолжали)"
-                aria-label="Объединить записи"
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M6 4v5a4 4 0 0 0 4 4h4a4 4 0 0 1 4 4v3" />
-                  <path d="M18 4v5a4 4 0 0 1-4 4" />
-                  <path d="m15 17 3 3 3-3" />
-                </svg>
-              </button>
-            </>
-          )}
-        </div>
         {picking && (
-          <div className="merge-bar">
-            <div className="merge-hint">
+          <div className="side-card pinned">
+            <p>
               {picked.length === 0
-                ? "Нажимайте на записи по порядку склейки — 1, 2, 3…"
-                : `Выбрано: ${picked.length}`}
-            </div>
-            <div className="voices-count merge-order" role="group" aria-label="Порядок склейки">
-              <button type="button" className={!byTime ? "seg-btn on" : "seg-btn"} onClick={() => setByTime(false)}>
-                По выбору
-              </button>
-              <button type="button" className={byTime ? "seg-btn on" : "seg-btn"} onClick={() => setByTime(true)}>
-                По времени
-              </button>
-            </div>
-            <div className="merge-actions">
-              <button type="button" className="btn ghost btn-sm" onClick={stopPicking} disabled={merging}>
+                ? "Нажимайте на записи по порядку склейки: 1, 2, 3…"
+                : `Выбрано: ${picked.length}. Исходные записи останутся.`}
+            </p>
+            <Segmented
+              label="Порядок склейки"
+              className="wide"
+              value={byTime ? "time" : "pick"}
+              onChange={(v) => setByTime(v === "time")}
+              options={[
+                { value: "pick", label: "По выбору" },
+                { value: "time", label: "По времени" },
+              ]}
+            />
+            <div className="btn-row end">
+              <button type="button" className="btn" onClick={stopPicking} disabled={merging}>
                 Отмена
               </button>
               <button
                 type="button"
-                className="btn primary btn-sm"
+                className="btn primary"
                 disabled={picked.length < 2 || merging}
                 onClick={() => void doMerge()}
-                title="Исходные записи останутся"
               >
-                {merging ? "Объединяю…" : `Объединить${picked.length >= 2 ? ` (${picked.length})` : ""}`}
+                {merging ? "Объединяю…" : "Объединить"}
               </button>
             </div>
           </div>
         )}
         {newFolder !== null && (
           <input
-            className="folder-input new"
+            className="folder-input"
             autoFocus
             value={newFolder}
-            placeholder="Имя папки — Enter"
+            placeholder="Имя папки, затем Enter"
             aria-label="Имя новой папки"
             onChange={(e) => setNewFolder(e.target.value)}
             onKeyDown={(e) => {
@@ -258,32 +272,33 @@ export function Sidebar(p: Props) {
             }}
           />
         )}
-        {p.tidy && (p.tidy.transcribe > 0 || p.tidy.name > 0 || p.tidy.busy) && (
-          <div className="tidy-note" role="status">
-            <span>
-              {p.tidy.busy
+        {tidy && !picking && (
+          <div className="side-card" role="status">
+            <p>
+              {tidy.busy
                 ? "Привожу записи в порядок…"
                 : [
-                    p.tidy.transcribe > 0 ? `без расшифровки: ${p.tidy.transcribe}` : "",
-                    p.tidy.name > 0 ? `назвать: ${p.tidy.name}` : "",
+                    tidy.transcribe > 0 ? `Без расшифровки: ${tidy.transcribe}` : "",
+                    tidy.name > 0 ? `Без названия: ${tidy.name}` : "",
                   ]
                     .filter(Boolean)
-                    .join(" · ")}
-            </span>
-            {!p.tidy.busy && (
+                    .join(". ")}
+            </p>
+            {!tidy.busy && (
               <button
-                className="btn small"
-                onClick={p.tidy.onRun}
-                title="Расшифровать старые записи по очереди и дать встречам названия по содержанию (названия, заданные вами, не меняются)"
+                type="button"
+                className="btn"
+                onClick={tidy.onRun}
+                title="Расшифровать старые записи по очереди и назвать встречи по содержанию. Названия, заданные вами, не меняются"
               >
-                Расшифровать и назвать
+                {tidy.transcribe > 0 && tidy.name > 0 ? "Расшифровать и назвать" : tidy.transcribe > 0 ? "Расшифровать все" : "Назвать"}
               </button>
             )}
           </div>
         )}
         <MeetingList
           meetings={filtered}
-          activeId={p.activeId}
+          activeId={p.recording ? null : p.activeId}
           progress={p.progress}
           onSelect={p.onSelect}
           onDelete={p.onDelete}
@@ -299,69 +314,7 @@ export function Sidebar(p: Props) {
         />
       </div>
 
-      <div className="sidebar-footer">
-        <div className="privacy-note">
-          <svg
-            className="pn-icon"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.7"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <rect x="5" y="11" width="14" height="9" rx="2" />
-            <path d="M8 11V8a4 4 0 0 1 8 0v3" />
-          </svg>
-          <span>Локально · открытый код</span>
-        </div>
-        <div className="footer-row">
-          <div className="theme-switch" role="group" aria-label="Тема оформления">
-            <button
-              className={theme === "light" ? "active" : ""}
-              onClick={() => pickTheme("light")}
-              title="Светлая тема"
-              aria-label="Светлая тема"
-            >
-              ☀
-            </button>
-            <button
-              className={theme === "dark" ? "active" : ""}
-              onClick={() => pickTheme("dark")}
-              title="Тёмная тема"
-              aria-label="Тёмная тема"
-            >
-              ☾
-            </button>
-          </div>
-          <button
-            type="button"
-            className="bug-trigger"
-            onClick={() => openBugReport()}
-            title="Сообщить об ошибке"
-            aria-label="Сообщить об ошибке"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <rect x="8" y="7" width="8" height="12" rx="4" />
-              <path d="M9.5 7a2.5 2.5 0 0 1 5 0" />
-              <path d="M4 12h4M16 12h4M5 17l3-1.5M19 17l-3-1.5M5 7l3 1.5M19 7l-3 1.5" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            className="settings-trigger"
-            onClick={p.onOpenSettings}
-            title="Настройки"
-            aria-label="Настройки"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-            </svg>
-          </button>
-        </div>
-      </div>
+      {recordBar}
     </aside>
   );
 }

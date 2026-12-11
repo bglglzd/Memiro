@@ -1,30 +1,59 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import type { ModelInfo } from "../types";
+import { Cell, Group } from "./ui";
 import { api } from "../api";
 
 /// Описание моделей распознавания для выбора.
 export const WHISPER_CHOICES: { id: string; title: string; note: string }[] = [
   {
     id: "parakeet-tdt-0.6b-v3",
-    title: "Parakeet v3 · NVIDIA",
-    note: "Рекомендуется: точный русский с пунктуацией, в разы быстрее, без видеокарты. 25 европейских языков · ~0.5 ГБ",
+    title: "Parakeet v3",
+    note: "Рекомендуется: точный русский с пунктуацией, в разы быстрее, работает без видеокарты.",
   },
   {
     id: "large-v3-turbo-q8_0",
     title: "Whisper Large v3 Turbo",
-    note: "Почти любой язык мира; быстро с видеокартой · ~0.9 ГБ",
+    note: "Почти любой язык мира, быстро с видеокартой.",
   },
-  { id: "large-v3-turbo", title: "Whisper Large v3 Turbo (полная)", note: "То же без сжатия, ~1.6 ГБ" },
-  { id: "large-v3", title: "Whisper Large v3", note: "Максимум качества, медленно без видеокарты, ~3.1 ГБ" },
-  { id: "medium", title: "Whisper Medium", note: "Прежняя модель по умолчанию, ~1.5 ГБ" },
-  { id: "small", title: "Whisper Small", note: "Для слабых компьютеров, ~0.5 ГБ" },
-  { id: "base", title: "Whisper Base", note: "Черновая, очень быстро, ~0.15 ГБ" },
+  { id: "large-v3-turbo", title: "Whisper Large v3 Turbo (полная)", note: "То же без сжатия." },
+  { id: "large-v3", title: "Whisper Large v3", note: "Максимум качества, медленно без видеокарты." },
+  { id: "medium", title: "Whisper Medium", note: "Прежняя модель по умолчанию." },
+  { id: "small", title: "Whisper Small", note: "Для слабых компьютеров." },
+  { id: "base", title: "Whisper Base", note: "Черновая, очень быстро." },
 ];
 
 export function formatBytes(n: number): string {
   if (n >= 1e9) return `${(n / 1e9).toFixed(1)} ГБ`;
   return `${Math.max(1, Math.round(n / 1e6))} МБ`;
+}
+
+/// Идущие загрузки (id → процент). Живут вне компонента: раздел настроек можно
+/// закрыть и открыть снова, а загрузка продолжается и там же закончится.
+const downloads = new Map<string, number>();
+let failure = "";
+const watchers = new Set<() => void>();
+const changed = () => watchers.forEach((f) => f());
+
+async function download(id: string): Promise<void> {
+  if (downloads.has(id)) return;
+  failure = "";
+  downloads.set(id, 0);
+  changed();
+  const un = await listen<{ id: string; percent: number }>("model-download-progress", (e) => {
+    if (e.payload.id !== id || !downloads.has(id)) return;
+    downloads.set(id, e.payload.percent);
+    changed();
+  }).catch(() => () => {});
+  try {
+    await api.downloadModel(id);
+  } catch (e) {
+    failure = String(e);
+  } finally {
+    un();
+    downloads.delete(id);
+    changed();
+  }
 }
 
 interface Props {
@@ -37,40 +66,27 @@ interface Props {
 /// Модели качаются один раз и дальше работают офлайн.
 export function ModelsManager({ selected, onSelect }: Props) {
   const [status, setStatus] = useState<ModelInfo[] | null>(null);
-  const [progress, setProgress] = useState<Record<string, number>>({});
+  const [, redraw] = useState(0);
   const [error, setError] = useState("");
 
   const reload = () => api.modelsStatus().then(setStatus).catch(() => setStatus(null));
 
   useEffect(() => {
     void reload();
-    const un = listen<{ id: string; percent: number }>("model-download-progress", (e) =>
-      setProgress((p) => ({ ...p, [e.payload.id]: e.payload.percent })),
-    );
+    let running = downloads.size;
+    const on = () => {
+      redraw((n) => n + 1);
+      // Загрузка закончилась — обновляем, что скачано.
+      if (downloads.size < running) void reload();
+      running = downloads.size;
+    };
+    watchers.add(on);
     return () => {
-      un.then((f) => f()).catch(() => {});
+      watchers.delete(on);
     };
   }, []);
 
   const info = (id: string) => status?.find((m) => m.id === id);
-  const downloading = (id: string) => progress[id] !== undefined;
-
-  const download = async (id: string) => {
-    setError("");
-    setProgress((p) => ({ ...p, [id]: 0 }));
-    try {
-      await api.downloadModel(id);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setProgress((p) => {
-        const n = { ...p };
-        delete n[id];
-        return n;
-      });
-      void reload();
-    }
-  };
 
   const remove = async (id: string) => {
     setError("");
@@ -84,32 +100,33 @@ export function ModelsManager({ selected, onSelect }: Props) {
 
   const action = (id: string, canDelete: boolean) => {
     const m = info(id);
-    if (downloading(id)) {
+    const percent = downloads.get(id);
+    if (percent !== undefined) {
       return (
         <span className="model-progress">
-          <span className="progress small">
-            <span className="progress-bar" style={{ width: `${progress[id]}%` }} />
+          <span className="mini-bar" aria-hidden="true">
+            <i style={{ width: `${percent}%` }} />
           </span>
-          {Math.round(progress[id])}%
+          {Math.round(percent)}%
         </span>
       );
     }
     if (!m) return null;
     if (m.installed) {
       return (
-        <span className="model-actions">
-          <span className="model-ok">✓ скачана · {formatBytes(m.bytes)}</span>
+        <>
+          <span className="cell-value">{formatBytes(m.bytes)}</span>
           {canDelete && (
-            <button type="button" className="btn ghost small" onClick={() => remove(id)}>
+            <button type="button" className="btn" onClick={() => remove(id)}>
               Удалить
             </button>
           )}
-        </span>
+        </>
       );
     }
     return (
-      <button type="button" className="btn small" onClick={() => download(id)}>
-        Скачать · {formatBytes(m.bytes)}
+      <button type="button" className="btn" onClick={() => void download(id)}>
+        Скачать, {formatBytes(m.bytes)}
       </button>
     );
   };
@@ -117,35 +134,37 @@ export function ModelsManager({ selected, onSelect }: Props) {
   const voices = info("voices");
 
   return (
-    <div className="models">
-      <div className="model-list" role="radiogroup" aria-label="Модель распознавания">
+    <Group
+      title="Модель"
+      foot={
+        status === null
+          ? "Статус моделей доступен в приложении (не в браузерном превью)."
+          : "Модель скачивается один раз и дальше работает без интернета."
+      }
+    >
+      <div role="radiogroup" aria-label="Модель распознавания">
         {WHISPER_CHOICES.map((c) => (
-          <label key={c.id} className={selected === c.id ? "model-row on" : "model-row"}>
-            <input
-              type="radio"
-              name="whisper-model"
-              checked={selected === c.id}
-              onChange={() => onSelect(c.id)}
-            />
-            <span className="model-text">
-              <span className="model-title">{c.title}</span>
-              <span className="hint">{c.note}</span>
-            </span>
-            {action(c.id, selected !== c.id)}
-          </label>
+          <div key={c.id} className="cell">
+            <label className="cell-text radio-cell">
+              <input
+                type="radio"
+                name="whisper-model"
+                checked={selected === c.id}
+                onChange={() => onSelect(c.id)}
+              />
+              <span>
+                <span className="cell-title">{c.title}</span>
+                <span className="cell-sub">{c.note}</span>
+              </span>
+            </label>
+            <div className="cell-end">{action(c.id, selected !== c.id)}</div>
+          </div>
         ))}
       </div>
-      <div className="model-row voices-model">
-        <span className="model-text">
-          <span className="model-title">Разделение голосов</span>
-          <span className="hint">pyannote + wespeaker · ~33 МБ · нужно для «кто говорит»</span>
-        </span>
+      <Cell title="Разделение голосов" sub="Нужно, чтобы понимать, кто говорит. 33 МБ">
         {voices && action("voices", false)}
-      </div>
-      {status === null && (
-        <p className="hint">Статус моделей доступен в приложении (не в браузерном превью).</p>
-      )}
-      {error && <div className="ai-error">{error}</div>}
-    </div>
+      </Cell>
+      {(error || failure) && <div className="cell bad">{error || failure}</div>}
+    </Group>
   );
 }

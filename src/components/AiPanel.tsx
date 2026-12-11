@@ -1,4 +1,22 @@
 import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import {
+  ArrowUp,
+  Bot,
+  ChevronLeft,
+  ChevronRight,
+  FileText,
+  Heading,
+  ListChecks,
+  Mail,
+  MessagesSquare,
+  PencilLine,
+  RefreshCw,
+  ScrollText,
+  Sparkles,
+  X,
+} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import type { Meeting, ReportKind } from "../types";
 import type { SpeakerLabels } from "../labels";
 import { api } from "../api";
@@ -10,7 +28,18 @@ import type { AiAutoDetail } from "../reports";
 import { Markdown } from "./Markdown";
 import { openBugReport } from "../bugreport";
 import { CopyButton } from "./CopyButton";
-import { balancedColumns } from "../util";
+import { openSettings } from "../navigation";
+import { Group } from "./ui";
+
+const ICONS: Record<ReportKind, LucideIcon> = {
+  summary: Sparkles,
+  tasks: ListChecks,
+  analysis: MessagesSquare,
+  literary: FileText,
+  followup: Mail,
+  agent: Bot,
+  brief: ScrollText,
+};
 
 interface Props {
   meeting: Meeting;
@@ -20,9 +49,16 @@ interface Props {
   reports: Partial<Record<ReportKind, string>>;
   onReport: (kind: ReportKind, text: string) => void;
   onMetaSaved: () => void;
+  /// Открытый отчёт; «Итоги» — главный экран вкладки.
+  kind: ReportKind;
+  onKind: (kind: ReportKind) => void;
+  /// Заметки к встрече — под итогами.
+  notes?: ReactNode;
 }
 
-export function AiPanel({ meeting, labels, hasTranscript, reports, onReport, onMetaSaved }: Props) {
+/// Вкладка «Итоги»: главный отчёт, остальные — списком (открыть или создать),
+/// внизу — вопрос по встрече.
+export function AiPanel({ meeting, labels, hasTranscript, reports, onReport, onMetaSaved, kind, onKind, notes }: Props) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [question, setQuestion] = useState("");
@@ -30,25 +66,15 @@ export function AiPanel({ meeting, labels, hasTranscript, reports, onReport, onM
   const [editKind, setEditKind] = useState<ReportKind | null>(null);
   const [draft, setDraft] = useState("");
   const [editBase, setEditBase] = useState("");
+  // Пока правят другой отчёт, готовый отчёт сам не открывается.
+  const editRef = useRef(editKind);
+  editRef.current = editKind;
   const [saving, setSaving] = useState(false);
-  // Плашки пресетов — ровными рядами (6 → 6 / 3×2 / 2×3), без пустых мест.
-  const gridRef = useRef<HTMLDivElement>(null);
-  const [cols, setCols] = useState(3);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  // Другой отчёт — с начала страницы.
   useEffect(() => {
-    const el = gridRef.current;
-    if (!el) return;
-    const measure = () => {
-      const cs = getComputedStyle(el);
-      const min = parseFloat(cs.getPropertyValue("--preset-min")) || 168;
-      const gap = parseFloat(cs.columnGap) || 8;
-      setCols(balancedColumns(PRESETS.length, el.clientWidth, min, gap));
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [kind, meeting.id]);
   // Фоновая работа ИИ после расшифровки (авто-заголовок/итоги).
   const [auto, setAuto] = useState<AiAutoDetail | null>(null);
   const configured = isAiConfigured(getSettings());
@@ -65,20 +91,25 @@ export function AiPanel({ meeting, labels, hasTranscript, reports, onReport, onM
       const d = (e as CustomEvent<AiAutoDetail>).detail;
       if (d.id !== meeting.id) return;
       setAuto(d.busy ? d : null);
-      if (d.error) setError(d.error);
     };
     window.addEventListener(AI_AUTO_EVENT, on);
     return () => window.removeEventListener(AI_AUTO_EVENT, on);
   }, [meeting.id]);
 
+  // Плашка ошибки — вверху вкладки, а кнопки отчётов и вопроса — внизу.
+  const fail = (text: string) => {
+    setError(text);
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  };
+
   const aiCfg = () => {
     const s = getSettings();
     if (!isAiConfigured(s)) {
-      setError("Подключите ИИ в «Настройки → Искусственный интеллект» (адрес, ключ, модель).");
+      fail("Подключите ИИ в «Настройки → ИИ»: адрес сервера и ключ.");
       return null;
     }
     if (!hasTranscript) {
-      setError("Сначала расшифруйте встречу — ИИ работает с текстом разговора.");
+      fail("Сначала расшифруйте встречу: ИИ работает с текстом разговора.");
       return null;
     }
     setError("");
@@ -87,14 +118,15 @@ export function AiPanel({ meeting, labels, hasTranscript, reports, onReport, onM
 
   const ctx = () => meetingContext(meeting, labels);
 
-  const generate = async (kind: ReportKind) => {
+  const generate = async (what: ReportKind) => {
     const c = aiCfg();
     if (!c || busy) return;
-    setBusy(kind);
+    setBusy(what);
     try {
-      onReport(kind, await api.generateReport(meeting.id, kind, c, ctx()));
+      onReport(what, await api.generateReport(meeting.id, what, c, ctx()));
+      if (!editRef.current) onKind(what);
     } catch (e) {
-      setError(String(e));
+      fail(String(e));
     } finally {
       setBusy("");
     }
@@ -114,7 +146,7 @@ export function AiPanel({ meeting, labels, hasTranscript, reports, onReport, onM
       );
       onMetaSaved();
     } catch (e) {
-      setError(String(e));
+      fail(String(e));
     } finally {
       setBusy("");
     }
@@ -126,197 +158,217 @@ export function AiPanel({ meeting, labels, hasTranscript, reports, onReport, onM
     setBusy("ask");
     try {
       setAnswer(await api.askNamed(meeting.id, c, question, ctx()));
+      if (scrollRef.current) scrollRef.current.scrollTop = 0;
     } catch (e) {
-      setError(String(e));
+      fail(String(e));
     } finally {
       setBusy("");
     }
   };
 
-  const saveEdit = async (kind: ReportKind) => {
+  const saveEdit = async () => {
     setSaving(true);
     try {
       await api.saveReportEdit(meeting.id, kind, editBase, draft);
       onReport(kind, draft);
       setEditKind(null);
     } catch (e) {
-      setError(String(e));
+      fail(String(e));
     } finally {
       setSaving(false);
     }
   };
 
-  const block = (kind: ReportKind) => {
-    const content = reports[kind];
-    if (!content) return null;
-    const meta = REPORT_META[kind];
-    const isEditing = editKind === kind;
-    return (
-      <div className="ai-block" key={kind}>
-        <div className="ai-block-head">
-          <span className="ai-block-title">
-            <span className="ai-block-icon">{meta.icon}</span> {meta.title}
-          </span>
-          {isEditing ? (
-            <div className="btn-row">
-              <button className="btn ghost" onClick={() => setEditKind(null)} disabled={saving}>
-                Отмена
-              </button>
-              <button
-                className="btn primary"
-                onClick={() => saveEdit(kind)}
-                disabled={saving}
-                title="Сохранить правки отчёта"
-              >
-                {saving ? "…" : "✓ Сохранить"}
-              </button>
-            </div>
-          ) : (
-            <div className="btn-row">
-              <CopyButton
-                // Инструкция для ИИ копируется как есть: агенты понимают Markdown.
-                text={() => (kind === "agent" ? content : stripMarkdown(content))}
-                label="📋 Копировать"
-                title={
-                  kind === "agent"
-                    ? "Скопировать промпт (с разметкой) — вставьте его в ИИ-агента"
-                    : "Скопировать как обычный текст, без Markdown"
-                }
-              />
-              <button
-                className="btn ghost"
-                onClick={() => {
-                  setError("");
-                  setEditKind(kind);
-                  setDraft(content);
-                  setEditBase(content);
-                }}
-                title="Исправить текст отчёта"
-              >
-                ✎ Редактировать
-              </button>
-            </div>
-          )}
-        </div>
-        {isEditing ? (
-          <textarea
-            className="ai-edit"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            rows={Math.min(24, Math.max(6, draft.split("\n").length + 1))}
-          />
-        ) : (
-          <div className="summary-text">
-            <Markdown>{content}</Markdown>
-          </div>
-        )}
-      </div>
-    );
-  };
-
   const anyBusy = busy !== "" || !!auto;
+  const content = reports[kind];
+  const meta = REPORT_META[kind];
+  const editing = editKind === kind;
+  const model = getSettings().ai.model;
+  const others = REPORT_ORDER.filter((k) => k !== kind && (reports[k] || PRESETS.includes(k)));
 
-  return (
-    <div className="card">
-      <div className="card-head">
-        <h3>ИИ-ассистент</h3>
-        <span
-          className="ai-key-pill"
-          title={
-            getSettings().ai.model
-              ? `Модель: ${getSettings().ai.model} · через ваш ключ`
-              : "ИИ-функции работают через ваш API-ключ"
-          }
-        >
-          {getSettings().ai.model ? `ИИ · ${getSettings().ai.model}` : "ИИ · ваш ключ"}
-        </span>
-        <div className="spacer" />
-        <button
-          className="btn ghost"
-          onClick={doSuggest}
-          disabled={anyBusy}
-          title="Придумать заголовок, участников и тему по разговору"
-        >
-          {busy === "suggest" ? "…" : "✨ Заголовок"}
-        </button>
-      </div>
-      <div className="card-body">
-        {!configured && (
-          <p className="hint ai-setup">
-            Подключите свою модель в «Настройки → Искусственный интеллект» — и после
-            каждой расшифровки Memiro сам придумает заголовок и подведёт итоги.
-          </p>
+  const doc = (
+    <section className="grp doc">
+      <header className="doc-head">
+        {kind !== "summary" && (
+          <button type="button" className="back" onClick={() => onKind("summary")}>
+            <ChevronLeft aria-hidden="true" />
+            Итоги
+          </button>
         )}
-        {auto && (
-          <div className="ai-auto">
-            <span className="spin">◜</span> {auto.label ?? "ИИ работает…"}
-          </div>
-        )}
-        {error && (
-          <div className="ai-error">
-            {error}{" "}
+        <h2>{meta.title}</h2>
+        {content && !editing && (
+          <>
+            {kind === "agent" && (
+              // Инструкция для ИИ копируется как есть: агенты понимают Markdown.
+              <CopyButton text={content} title="Скопировать с разметкой, чтобы вставить в ИИ-агента" />
+            )}
             <button
               type="button"
-              className="link-btn"
-              onClick={() => openBugReport({ title: "Ошибка ИИ", what: error })}
+              className="icon-btn"
+              onClick={() => {
+                setError("");
+                setEditKind(kind);
+                setDraft(content);
+                setEditBase(content);
+              }}
+              title="Исправить текст"
+              aria-label="Исправить текст отчёта"
             >
-              Сообщить об ошибке
+              <PencilLine aria-hidden="true" />
+            </button>
+            {PRESETS.includes(kind) && (
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => void generate(kind)}
+                disabled={anyBusy}
+                title="Создать заново"
+                aria-label="Создать отчёт заново"
+              >
+                <RefreshCw className={busy === kind ? "spinning" : undefined} aria-hidden="true" />
+              </button>
+            )}
+          </>
+        )}
+        {editing && (
+          <div className="btn-row">
+            <button type="button" className="btn" onClick={() => setEditKind(null)} disabled={saving}>
+              Отмена
+            </button>
+            <button type="button" className="btn primary" onClick={() => void saveEdit()} disabled={saving}>
+              {saving ? "Сохраняю…" : "Сохранить"}
             </button>
           </div>
         )}
-
-        <div className="preset-grid" ref={gridRef} style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
-          {PRESETS.map((k) => {
-            const m = REPORT_META[k];
-            const done = !!reports[k];
-            return (
-              <button
-                key={k}
-                type="button"
-                className={done ? "preset done" : "preset"}
-                onClick={() => generate(k)}
-                disabled={anyBusy}
-                title={done ? "Создать заново" : m.what}
-              >
-                <span className="preset-top">
-                  <span className="preset-icon">{m.icon}</span>
-                  <span className="preset-title">{m.title}</span>
-                  {done && <span className="preset-state">↻</span>}
-                </span>
-                <span className="preset-what">{busy === k ? m.busy : m.what}</span>
-              </button>
-            );
-          })}
+      </header>
+      {editing ? (
+        <textarea
+          className="doc-edit"
+          value={draft}
+          aria-label="Текст отчёта"
+          onChange={(e) => setDraft(e.target.value)}
+          rows={Math.min(24, Math.max(8, draft.split("\n").length + 1))}
+        />
+      ) : content ? (
+        <div className="prose">
+          <Markdown>{content}</Markdown>
         </div>
+      ) : (
+        <div className="doc-empty">
+          <p>
+            {configured
+              ? meta.what
+              : "Подключите свой сервер ИИ, и после каждой расшифровки Memiro сам даст встрече название и соберёт итоги."}
+          </p>
+          <div className="btn-row">
+            {configured ? (
+              <button type="button" className="btn primary" onClick={() => void generate(kind)} disabled={anyBusy}>
+                {busy === kind ? meta.busy : `Создать «${meta.title}»`}
+              </button>
+            ) : (
+              <button type="button" className="btn primary" onClick={() => openSettings("ai")}>
+                Подключить ИИ
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  );
 
-        {REPORT_ORDER.map(block)}
+  return (
+    <div className="pane">
+      <div className="scroll" ref={scrollRef}>
+        <article className="page">
+          {auto && (
+            <div className="status-line" role="status">
+              <span className="spinner" aria-hidden="true" />
+              {auto.label ?? "ИИ работает…"}
+            </div>
+          )}
+          {error && (
+            <div className="banner" role="alert">
+              <span>{error}</span>
+              <button type="button" className="link-btn" onClick={() => openBugReport({ title: "Ошибка ИИ", what: error })}>
+                Сообщить об ошибке
+              </button>
+            </div>
+          )}
 
-        <div className="ask-row">
+          {answer && (
+            <section className="grp doc answer">
+              <header className="doc-head">
+                <h2>Ответ</h2>
+                <CopyButton text={() => stripMarkdown(answer)} title="Скопировать ответ" />
+                <button type="button" className="icon-btn" onClick={() => setAnswer("")} title="Закрыть ответ" aria-label="Закрыть ответ">
+                  <X aria-hidden="true" />
+                </button>
+              </header>
+              <div className="prose">
+                <Markdown>{answer}</Markdown>
+              </div>
+            </section>
+          )}
+
+          {doc}
+          {kind === "summary" && notes}
+
+          <Group title="Другие отчёты" foot={configured && model ? `Отчёты делает ${model} на вашем сервере.` : undefined}>
+            {others.map((k) => {
+              const Icon = ICONS[k];
+              const ready = !!reports[k];
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  className="cell link"
+                  onClick={() => (ready ? onKind(k) : void generate(k))}
+                  disabled={!ready && anyBusy}
+                >
+                  <Icon className="cell-icon" aria-hidden="true" />
+                  <span className="cell-text">
+                    <span className="cell-title">{REPORT_META[k].title}</span>
+                    <span className="cell-sub">{busy === k ? REPORT_META[k].busy : REPORT_META[k].what}</span>
+                  </span>
+                  <span className="cell-value">{busy === k ? <span className="spinner" aria-hidden="true" /> : ready ? "Готово" : "Создать"}</span>
+                  <ChevronRight className="cell-chev" aria-hidden="true" />
+                </button>
+              );
+            })}
+            <button type="button" className="cell link" onClick={() => void doSuggest()} disabled={anyBusy}>
+              <Heading className="cell-icon" aria-hidden="true" />
+              <span className="cell-text">
+                <span className="cell-title">Заголовок по разговору</span>
+                <span className="cell-sub">Название встречи, участники и тема.</span>
+              </span>
+              <span className="cell-value">
+                {busy === "suggest" ? <span className="spinner" aria-hidden="true" /> : "Придумать"}
+              </span>
+              <ChevronRight className="cell-chev" aria-hidden="true" />
+            </button>
+          </Group>
+        </article>
+      </div>
+
+      <div className="ask-wrap">
+        <form
+          className="ask"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void doAsk();
+          }}
+        >
+          <Sparkles aria-hidden="true" />
           <input
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
-            placeholder="Спросить по встрече: «Что решили по срокам?»"
-            onKeyDown={(e) => {
-              if (e.key === "Enter") doAsk();
-            }}
+            placeholder="Спросить о встрече: что решили по срокам?"
+            aria-label="Вопрос о встрече"
           />
-          <button className="btn primary" onClick={doAsk} disabled={anyBusy || !question.trim()}>
-            {busy === "ask" ? "…" : "Спросить"}
+          <button type="submit" className="send" disabled={anyBusy || !question.trim()} aria-label="Спросить" title="Спросить">
+            {busy === "ask" ? <span className="spinner" aria-hidden="true" /> : <ArrowUp aria-hidden="true" />}
           </button>
-        </div>
-        {answer && (
-          <div className="ai-answer">
-            <div className="ai-block-head">
-              <span className="ai-block-title">Ответ</span>
-              <CopyButton
-                text={() => stripMarkdown(answer)}
-                label="📋 Копировать"
-                title="Скопировать ответ как обычный текст, без Markdown"
-              />
-            </div>
-            <Markdown>{answer}</Markdown>
-          </div>
-        )}
+        </form>
       </div>
     </div>
   );

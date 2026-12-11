@@ -110,7 +110,7 @@ try {
     await page.getByRole("button", { name: "Выбрать файл", exact: true }).click();
   };
   await importFile(invalid);
-  await page.locator(".import-modal .ai-error").waitFor();
+  await page.locator(".import-modal .banner").waitFor();
   assert.equal((await invoke("list_meetings")).length, 0);
   check("invalid import reports an error without a library row", true);
   await page.getByRole("button", { name: "Закрыть", exact: true }).click();
@@ -123,7 +123,7 @@ try {
   await page.locator("select.speaker-count:not(.meeting-lang)").selectOption("1");
   const started = Date.now();
   await page.getByRole("button", { name: "Расшифровать", exact: true }).click();
-  await page.getByRole("button", { name: "Расшифровать заново", exact: true }).waitFor({ timeout: 20 * 60 * 1000 });
+  await page.getByRole("button", { name: "Редактировать расшифровку", exact: true }).waitFor({ timeout: 20 * 60 * 1000 });
   const transcript = await invoke("get_transcript", { id: meeting.id });
   assert.ok(transcript?.segments?.length > 0);
   const text = transcript.segments.map((segment) => segment.text).join(" ");
@@ -141,13 +141,13 @@ try {
   await page.screenshot({ path: path.join(output, "native-transcript.png") });
   const formats = [["docx", "Word"], ["md", "Markdown"], ["txt", "Текст"], ["srt", "Субтитры"]];
   for (const [extension, label] of formats) {
-    await page.getByRole("button", { name: "⬇ Экспорт", exact: true }).click();
+    await page.getByRole("button", { name: "Экспорт", exact: true }).click();
     const modal = page.locator(".export-modal");
     await modal.getByRole("button", { name: new RegExp(`^${label}`) }).click();
     if (extension === "txt") {
       await picker("plugin:dialog|save", path.join(work, "nonexistent-parent", "failed.txt"));
       await modal.getByRole("button", { name: "Сохранить файл", exact: true }).click();
-      await modal.locator(".ai-error").waitFor();
+      await modal.locator(".banner").waitFor();
       check("failed native export remains visible and can be retried", true);
     }
     const destination = path.join(output, `synthetic-transcript.${extension}`);

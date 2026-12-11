@@ -1,8 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
-import type { ExportTrack, Meeting, ReportKind, Transcript, TranscribeState } from "../types";
+import {
+  AudioLines,
+  Download,
+  Ellipsis,
+  Folder,
+  FolderOpen,
+  Languages,
+  PencilLine,
+  RefreshCw,
+  Replace,
+  Scissors,
+  Share,
+  Trash2,
+  WandSparkles,
+} from "lucide-react";
+import type { Collection, ExportTrack, Meeting, ReportKind, TrackFile, Transcript, TranscribeState } from "../types";
 import { api, releaseUrl } from "../api";
 import { logError } from "../log";
 
@@ -16,9 +30,14 @@ import { getMeetingLanguage, setMeetingLanguage } from "../language";
 import { getLabels, setLabels as saveLabels, nameForSpeaker } from "../labels";
 import type { SpeakerLabels } from "../labels";
 import { activeSegmentIndex } from "../playback";
-import { clock, transcriptToPlain } from "../export";
+import { clock, stripMarkdown, transcriptToPlain } from "../export";
+import { longDate } from "../library";
+import { humanDuration } from "../util";
+import { WAVE_BUCKETS } from "../waveform";
+import type { WaveSource, WaveTrack } from "../waveform";
 import { mergeSpeakers, newSpeakerId, reassignSegment, renumberSpeakers } from "../speakers";
-import { REPORTS_EVENT } from "../reports";
+import { AI_AUTO_EVENT, REPORT_META, REPORTS_EVENT } from "../reports";
+import type { AiAutoDetail } from "../reports";
 import { applyPolicy } from "../profanity";
 import { findGaps, insertSegments, newSegmentAfter, newSegmentAt, setSegmentText, speakerNear } from "../transcriptedit";
 import { learnedLabel, learnFromEdit, mergeLearned } from "../learn";
@@ -35,6 +54,16 @@ import { openBugReport } from "../bugreport";
 import { CopyButton } from "./CopyButton";
 import { MeetingCorrections } from "./MeetingCorrections";
 import { MEETING_TEXT_EVENT } from "../fixes";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { FolderItems } from "./FolderItems";
+import { MeetingEditDialog } from "./MeetingEditDialog";
+import type { MeetingPatch } from "./MeetingEditDialog";
+import { Menu, MenuBack, MenuItem, MenuSeparator } from "./Menu";
+import { isRate, PlayerBar } from "./PlayerBar";
+import { Cell, Group, Segmented, Sheet } from "./ui";
+
+type Tab = "summary" | "transcript" | "voices";
+type MenuPage = "main" | "folder" | "tracks" | "lang";
 
 interface Props {
   meeting: Meeting;
@@ -42,6 +71,10 @@ interface Props {
   /// `totalVoices` — число означает всех голосов (живая встреча), а не собеседников.
   onTranscribe: (speakerCount: number | null, solo: boolean, totalVoices?: boolean) => void;
   onMetaSaved: () => void;
+  /// Папки списка — для «В папку» в меню встречи.
+  collections?: Collection[];
+  onMove?: (collection: string) => void | Promise<void>;
+  onDelete?: () => void;
 }
 
 /// Русское склонение слова по числу: 1 голос, 2 голоса, 5 голосов.
@@ -54,18 +87,28 @@ function plural(n: number, one: string, few: string, many: string): string {
 }
 
 const RATE_KEY = "3uxo.playbackRate";
-const RATES = [1, 1.5, 2];
-const rateLabel = (r: number) => `${String(r).replace(".", ",")}×`;
 function loadRate(): number {
   try {
     const v = Number(localStorage.getItem(RATE_KEY));
-    return RATES.includes(v) ? v : 1;
+    return isRate(v) ? v : 1;
   } catch {
     return 1;
   }
 }
 
-export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: Props) {
+export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved, collections = [], onMove, onDelete }: Props) {
+  // С подключённым ИИ встреча открывается на сути, без него — на тексте.
+  const [tab, setTab] = useState<Tab>(() => (isAiConfigured(getSettings()) ? "summary" : "transcript"));
+  const [reportKind, setReportKind] = useState<ReportKind>("summary");
+  const [menuPage, setMenuPage] = useState<MenuPage | null>(null);
+  const menuBtn = useRef<HTMLButtonElement>(null);
+  const [details, setDetails] = useState(false);
+  const [fixesOpen, setFixesOpen] = useState(false);
+  const [fixesBusy, setFixesBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  // Расшифровка прочитана с диска (есть она или нет).
+  const [loaded, setLoaded] = useState(false);
+  const [wave, setWave] = useState<WaveSource | null>(null);
   // Импортированная запись — одна дорожка audio.wav (без разделения «Я/Собеседник»).
   const isImported = meeting.source === "imported";
   // Живая встреча, записанная микрофоном: голоса разделены в дорожке
@@ -100,6 +143,8 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
   // UI-only placeholders are not part of the file snapshot used for merging.
   const savedAtRender = savedTranscript.current;
   const [error, setError] = useState("");
+  // Ошибка фонового ИИ (название, итоги, исправление текста) — видна на любой вкладке.
+  const [aiError, setAiError] = useState("");
   // Правка расшифровки: черновик живёт отдельно, пишется в файл по «Сохранить».
   const [editing, setEditing] = useState(false);
   // Политика нецензурной лексики: расшифровка хранится дословно, показ,
@@ -194,13 +239,15 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
     setTime(0);
     setPlaying(false);
     setError("");
+    setAiError("");
     setEditing(false);
     setDraft(null);
     setLbls(getLabels(meeting.id));
     setEditorOpen(false);
     setNotice("");
     setReports({});
-    api.getTranscript(meeting.id).then((value) => { if (alive) setSavedTranscript(value); }).catch(() => {});
+    setLoaded(false);
+    api.getTranscript(meeting.id).then((value) => { if (alive) setSavedTranscript(value); }).catch(() => {}).finally(() => { if (alive) setLoaded(true); });
     api.getReports(meeting.id).then((value) => { if (alive) setReports(value); }).catch(() => {});
     api.hasVoiceAnalysis(meeting.id).then((value) => { if (alive) setHasVoices(value); }).catch(() => { if (alive) setHasVoices(false); });
     api.voiceAnalysisTrack(meeting.id).then((value) => { if (alive) setVoiceTrack(value); }).catch(() => { if (alive) setVoiceTrack(null); });
@@ -242,6 +289,16 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
       un.then((f) => f()).catch(() => {});
       window.removeEventListener(TRANSCRIPT_EVENT, onChanged);
     };
+  }, [meeting.id]);
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<AiAutoDetail>).detail;
+      if (d.id !== meeting.id) return;
+      if (d.error) setAiError(d.error);
+      else if (d.busy) setAiError("");
+    };
+    window.addEventListener(AI_AUTO_EVENT, on);
+    return () => window.removeEventListener(AI_AUTO_EVENT, on);
   }, [meeting.id]);
   const startAiFix = () => {
     setAiFix((a) => ({ ...a, running: true, done: 0, total: 0, changed: null }));
@@ -381,6 +438,36 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
     };
   }, [meeting.id, isImported, audioVersion]);
 
+  // Волна плеера: ваша дорожка и дорожка собеседника, у импорта, заметки и
+  // живой встречи — одна. Не прочиталась — плеер работает с ровной линией.
+  useEffect(() => {
+    let alive = true;
+    setWave(null);
+    const peaks = async (track: TrackFile): Promise<WaveTrack> => {
+      const w = await api.waveform(meeting.id, track, WAVE_BUCKETS);
+      return { peaks: w.peaks, secs: w.duration_secs };
+    };
+    (async () => {
+      try {
+        if (isImported) {
+          const top = await peaks("audio.wav");
+          if (alive) setWave({ top });
+        } else if (isSolo || isRoom) {
+          const top = await peaks("mic.wav");
+          if (alive) setWave({ top });
+        } else {
+          const [top, bottom] = await Promise.all([peaks("mic.wav"), peaks("system.wav")]);
+          if (alive) setWave({ top, bottom });
+        }
+      } catch (e) {
+        logError(`waveform ${meeting.id}`, e);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [meeting.id, isImported, isSolo, isRoom, audioVersion]);
+
   // Перезагрузка расшифровки, когда фоновая задача завершилась.
   useEffect(() => {
     if (transState?.doneToken) {
@@ -418,7 +505,8 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
                   ? "Расшифровка"
                   : "Расшифровка «Я»";
   const downloading = stage === "download" || stage === "download-voices";
-  const shownError = error || transState?.error || "";
+  // Ошибка ИИ не прячется за ошибкой записи: у них разные причины.
+  const shownErrors = [error || transState?.error || "", aiError].filter(Boolean);
 
   const activeIndex = useMemo(
     () => (transcript ? activeSegmentIndex(transcript.segments, time) : -1),
@@ -518,6 +606,19 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
     } catch (e) {
       setError(String(e));
     }
+  };
+
+  // «Название и участники…» — всё о встрече в одном листе.
+  const saveDetails = async (patch: MeetingPatch) => {
+    if (patch.title !== meeting.title) localStorage.setItem(`3uxo.titleEdited.${meeting.id}`, "1");
+    await api.updateMeetingMeta(meeting.id, patch.title, patch.participants, patch.topic);
+    await api.updateMeetingNotes(meeting.id, patch.notes);
+    setTitle(patch.title);
+    setParticipants(patch.participants);
+    setTopic(patch.topic);
+    setNotes(patch.notes);
+    setDetails(false);
+    onMetaSaved();
   };
 
   const saveNotes = async () => {
@@ -658,6 +759,7 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
     const at = micRef.current?.currentTime ?? time;
     const { transcript: t, index } = insertSegments(transcript, [newSegmentAt(transcript, at, duration)]);
     setTranscript(t);
+    setTab("transcript");
     setOpenRequest({ index, nonce: Date.now() });
   };
   const recognizeGap = async (g: Gap) => {
@@ -720,7 +822,7 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
     if (!hasVoices || !transcript) {
       setNotice(
         transcript
-          ? "Для этой встречи нет анализа голосов — число применится при «↻ Заново»."
+          ? "Для этой встречи нет анализа голосов — число применится, когда расшифруете заново."
           : "",
       );
       return;
@@ -755,7 +857,6 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
     }
   };
 
-  const pct = duration > 0 ? (time / duration) * 100 : 0;
   const hasTranscript = !!transcript && transcript.segments.length > 0;
   const shown = useMemo(() => (transcript ? applyPolicy(transcript, policy) : null), [transcript, policy]);
 
@@ -763,47 +864,13 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
   // собеседников не нужен. Вызов передаёт флаг соло в бэкенд.
   const doTranscribe = () => onTranscribe(isSolo ? 1 : speakerCountValue(), isSolo, isRoom);
 
-  const speakerOptions = [1, 2, 3, 4, 5, 6, 7, 8];
-  const speakerSelect = isSolo ? (
-    <span className="solo-badge" title="Заметка для себя — один голос «Я»">
-      🎙 Заметка · один голос
-    </span>
-  ) : (
-    <select
-      className="speaker-count"
-      value={speakerSel}
-      onChange={(e) => updateSpeakerSel(e.target.value)}
-      title="Сколько голосов в записи — для разделения говорящих"
-    >
-      <option value="auto">{allVoices ? "Голосов: авто" : "Собеседников: авто"}</option>
-      {speakerOptions.map((n) => (
-        <option key={n} value={String(n)}>
-          {allVoices
-            ? `${n} ${plural(n, "голос", "голоса", "голосов")}`
-            : `${n} ${plural(n, "собеседник", "собеседника", "собеседников")}`}
-        </option>
-      ))}
-    </select>
-  );
+  const speakerCounts = [1, 2, 3, 4, 5, 6, 7, 8];
+  const changeLanguage = (v: "ru" | "en") => {
+    setMeetingLanguage(meeting.id, v);
+    setLang(v);
+  };
 
-  const languageSelect = (
-    <select
-      className="speaker-count meeting-lang"
-      value={lang}
-      onChange={(e) => {
-        const v = e.target.value === "en" ? "en" : "ru";
-        setMeetingLanguage(meeting.id, v);
-        setLang(v);
-      }}
-      title="Язык разговора: весь разговор распознаётся на этом языке"
-      aria-label="Язык разговора"
-    >
-      <option value="ru">Русский</option>
-      <option value="en">English</option>
-    </select>
-  );
-
-  // Правка аудио — отдельный интерфейс на всё окно (переключение из плеера).
+  // Правка аудио — отдельный интерфейс на всё окно (из меню встречи).
   if (editorOpen) {
     return (
       <AudioEditor
@@ -814,187 +881,333 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
     );
   }
 
+  const aiReady = isAiConfigured(getSettings());
+  const local = getSettings().whisper.engine !== "server";
+  // Вкладки — когда есть что показывать; до первой расшифровки вместо них
+  // приглашение расшифровать.
+  const hasReports = Object.values(reports).some(Boolean);
+  const hasTabs = hasTranscript || hasReports;
+  const hasVoicesTab = hasTranscript && !isSolo;
+  const shownTab: Tab = tab === "voices" && !hasVoicesTab ? "transcript" : tab;
+  // Уже расшифровывали, но реплик нет: тишина, не тот язык или всё удалено.
+  const emptyResult = !!transcript && !hasTranscript;
+  const startCard = (
+    <section className="group">
+      <div className="grp">
+        <div className="cell start-head">
+          <div className="cell-text">
+            <span className="cell-title">{emptyResult ? "В расшифровке нет ни одной реплики" : "Эта встреча ещё не расшифрована"}</span>
+            <span className="cell-sub">
+              {emptyResult
+                ? "Послушайте запись: если речь есть, проверьте язык разговора и расшифруйте ещё раз."
+                : local
+                  ? "Всё происходит на этом компьютере, запись никуда не отправляется."
+                  : "Запись уйдёт на ваш сервер ИИ: так выбрано в настройках распознавания."}
+            </span>
+          </div>
+        </div>
+        {isSolo ? (
+          <Cell title="Заметка для себя">
+            <span className="cell-value">один голос</span>
+          </Cell>
+        ) : (
+          <Cell title={allVoices ? "Сколько голосов" : "Сколько собеседников"} htmlFor="start-count">
+            <select
+              id="start-count"
+              className="select speaker-count"
+              value={speakerSel}
+              onChange={(e) => updateSpeakerSel(e.target.value)}
+              title="Для разделения говорящих"
+            >
+              <option value="auto">Определить</option>
+              {speakerCounts.map((n) => (
+                <option key={n} value={String(n)}>
+                  {allVoices
+                    ? `${n} ${plural(n, "голос", "голоса", "голосов")}`
+                    : `${n} ${plural(n, "собеседник", "собеседника", "собеседников")}`}
+                </option>
+              ))}
+            </select>
+          </Cell>
+        )}
+        <Cell title="Язык разговора" htmlFor="start-lang">
+          <select
+            id="start-lang"
+            className="select speaker-count meeting-lang"
+            value={lang}
+            onChange={(e) => changeLanguage(e.target.value === "en" ? "en" : "ru")}
+          >
+            <option value="ru">Русский</option>
+            <option value="en">English</option>
+          </select>
+        </Cell>
+      </div>
+      <button type="button" className="btn primary large" onClick={doTranscribe}>
+        Расшифровать
+      </button>
+    </section>
+  );
+  const closeMenu = () => setMenuPage(null);
+  const pick = (run: () => void) => () => {
+    closeMenu();
+    run();
+  };
+  const report = reports[reportKind];
+
+  const progressCard = (
+    <section className="grp work" role="status">
+      <p className="work-title">
+        {stageLabel}
+        <span className="num">{Math.round(percent)}%</span>
+      </p>
+      <div className="progress">
+        <div className="progress-bar" style={{ width: `${percent}%` }} />
+      </div>
+      <p className="cell-sub">
+        {total > 0 ? `Фрагмент ${done} из ${total}. ` : ""}
+        {downloading
+          ? "Модель скачивается один раз, дальше всё работает без интернета."
+          : "Можно открыть другие встречи, расшифровка не прервётся."}
+      </p>
+    </section>
+  );
+
+  const notesCard = (
+    <Group title="Заметки">
+      <textarea
+        className="cell-area"
+        value={notes}
+        onChange={(e) => setNotes(e.target.value)}
+        onBlur={saveNotes}
+        rows={Math.min(10, Math.max(1, notes.split("\n").length))}
+        placeholder="Что важно не забыть"
+        aria-label="Заметки к встрече"
+      />
+    </Group>
+  );
+
+  const metaParts = [longDate(meeting.created_at), humanDuration(duration || meeting.duration_secs), participants.trim(), topic.trim()].filter(Boolean);
+
   return (
     <div className="mv">
-      <div className="mv-head">
-        <div className="eyebrow">
-          {new Date(meeting.created_at).toLocaleString()}{" "}
-          <span className="status-tag">{meeting.status}</span>
-          <span className="local-badge" title="Расшифровка — локально на устройстве">
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <rect x="5" y="11" width="14" height="10" rx="2" />
-              <path d="M8 11V8a4 4 0 0 1 8 0v3" />
-            </svg>
-            Локально
-          </span>
-        </div>
-        <input
-          className="mv-title"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          onBlur={saveMeta}
-          placeholder="Без названия"
-        />
-        <div className="mv-meta-row">
+      <header className="mv-head">
+        <div className="mv-name">
           <input
-            className="chip-input"
-            value={participants}
-            onChange={(e) => setParticipants(e.target.value)}
+            className="mv-title"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
             onBlur={saveMeta}
-            placeholder="участники"
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.currentTarget.blur();
+            }}
+            placeholder="Без названия"
+            aria-label="Название встречи"
           />
-          <input
-            className="chip-input"
-            value={topic}
-            onChange={(e) => setTopic(e.target.value)}
-            onBlur={saveMeta}
-            placeholder="тема"
-          />
-        </div>
-        <textarea
-          className="mv-notes"
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-          onBlur={saveNotes}
-          rows={Math.min(8, Math.max(1, notes.split("\n").length))}
-          placeholder="🗒 Заметки к встрече — что важно не забыть…"
-          aria-label="Заметки к встрече"
-        />
-      </div>
-
-      {shownError && (
-        <div className="ai-error error-banner">
-          <span>{shownError}</span>
-          <button
-            type="button"
-            className="link-btn"
-            onClick={() => openBugReport({ title: "Ошибка во встрече", what: shownError })}
-          >
-            Сообщить об ошибке
-          </button>
-          <CopyLogButton className="btn ghost" />
-        </div>
-      )}
-
-      <div className="card player-card">
-        <div className="player">
-          <button
-            className="play-btn"
-            onClick={togglePlay}
-            aria-label={playing ? "Пауза" : "Играть"}
-          >
-            {playing ? (
-              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <rect x="6" y="5" width="4" height="14" rx="1.2" />
-                <rect x="14" y="5" width="4" height="14" rx="1.2" />
-              </svg>
-            ) : (
-              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <path d="M8 5.5v13a1 1 0 0 0 1.52.85l10.5-6.5a1 1 0 0 0 0-1.7L9.52 4.65A1 1 0 0 0 8 5.5Z" />
-              </svg>
-            )}
-          </button>
-          <div className="scrub">
-            <input
-              type="range"
-              min={0}
-              max={duration || 0}
-              step={0.1}
-              value={time}
-              onChange={(e) => seek(parseFloat(e.target.value))}
-              style={{ ["--p" as string]: `${pct}%` } as CSSProperties}
-            />
-            <div className="times">
-              <span>{playing && !mediaReady ? "Загружаю запись…" : clock(time)}</span>
-              <span>{clock(duration)}</span>
-            </div>
-          </div>
-          <div className="speed-pick" role="group" aria-label="Скорость воспроизведения">
-            {RATES.map((r) => (
-              <button
-                key={r}
-                type="button"
-                className={r === rate ? "seg-btn on" : "seg-btn"}
-                onClick={() => changeRate(r)}
-                aria-pressed={r === rate}
-                title={`Скорость ${rateLabel(r)}`}
-              >
-                {rateLabel(r)}
-              </button>
+          <button type="button" className="mv-meta" onClick={() => setDetails(true)} title="Участники, тема, заметки">
+            {metaParts.map((part, i) => (
+              <span key={i}>{part}</span>
             ))}
-          </div>
-          <div className="track-tools">
-            {hasTranscript && !transcribing && !editing && (
-              <button
-                className="btn ghost small"
-                onClick={addAtPlayhead}
-                title="Слышите фразу, которой нет в расшифровке? Пауза и новая реплика с этого момента"
-              >
-                ＋ Реплика
-              </button>
-            )}
-            <button
-              className="btn ghost small"
-              onClick={() => setEditorOpen(true)}
-              disabled={transcribing}
-              title={
-                transcribing
-                  ? "Идёт расшифровка — правка аудио будет доступна после неё"
-                  : "Редактор аудио: вырезать лишнее из записи"
-              }
-            >
-              ✂ Редактор
+            {!participants.trim() && !topic.trim() && <span className="mv-add">Добавить участников</span>}
+          </button>
+        </div>
+        {editing ? (
+          <div className="btn-row">
+            <button type="button" className="btn" onClick={cancelEdit}>
+              Отмена
             </button>
-            {isImported ? (
-              <button
-                className="btn ghost small"
-                onClick={() => downloadAudio("audio.wav", "запись")}
-                title="Скачать аудио (WAV)"
-              >
-                ⬇ Аудио
-              </button>
-            ) : (
+            <button type="button" className="btn primary" onClick={() => void saveEdit()}>
+              Сохранить
+            </button>
+          </div>
+        ) : (
+          <>
+            {hasTabs && shownTab === "summary" && (
+              <CopyButton
+                key={reportKind}
+                // Инструкцию для ИИ с разметкой копирует кнопка в самом отчёте.
+                text={() => stripMarkdown(report ?? "")}
+                title={`Скопировать: ${REPORT_META[reportKind].title}`}
+                disabled={!report}
+              />
+            )}
+            {hasTranscript && !transcribing && shownTab === "transcript" && (
               <>
                 <button
-                  className="btn ghost small"
-                  onClick={() => downloadAudio("merged.wav", "весь разговор")}
-                  title="Скачать весь разговор — вы и собеседник на одной дорожке (WAV)"
+                  type="button"
+                  className="icon-btn"
+                  onClick={startEdit}
+                  title="Править всю стенограмму"
+                  aria-label="Редактировать расшифровку"
                 >
-                  ⬇ Весь разговор
+                  <PencilLine aria-hidden="true" />
                 </button>
-                <button
-                  className="btn ghost small"
-                  onClick={() => downloadAudio("mic.wav", "Я")}
-                  title="Скачать дорожку «Я» (WAV)"
-                >
-                  ⬇ «Я»
-                </button>
-                <button
-                  className="btn ghost small"
-                  onClick={() => downloadAudio("system.wav", "Собеседник")}
-                  title="Скачать дорожку собеседника (WAV)"
-                >
-                  ⬇ Собеседник
-                </button>
+                <CopyButton text={() => transcriptToPlain(shown!, nameOf)} title="Скопировать стенограмму" />
               </>
             )}
+            {hasTabs && (
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setShowExport(true)}
+                title="Экспорт: Word, Markdown, текст, субтитры"
+                aria-label="Экспорт"
+              >
+                <Share aria-hidden="true" />
+              </button>
+            )}
             <button
-              className="btn ghost small"
-              onClick={() => void openFolder()}
-              title="Открыть папку встречи: ваша дорожка, дорожка собеседника, весь разговор, расшифровка"
+              type="button"
+              ref={menuBtn}
+              className="icon-btn"
+              onClick={() => setMenuPage((m) => (m ? null : "main"))}
+              title="Ещё"
+              aria-label="Действия с этой встречей"
+              aria-haspopup="menu"
+              aria-expanded={menuPage !== null}
             >
-              📂 Папка
+              <Ellipsis aria-hidden="true" />
             </button>
-          </div>
-        </div>
+          </>
+        )}
+      </header>
+
+      {menuPage && (
+        <Menu anchor={menuBtn.current} label="Действия с этой встречей" onClose={closeMenu}>
+          {menuPage === "folder" ? (
+            <FolderItems
+              meeting={meeting}
+              collections={collections}
+              onBack={() => setMenuPage("main")}
+              onPick={(folder) => {
+                closeMenu();
+                if ((meeting.collection ?? "") !== folder) void onMove?.(folder);
+              }}
+            />
+          ) : menuPage === "tracks" ? (
+            <>
+              <MenuBack onSelect={() => setMenuPage("main")}>Скачать одну дорожку</MenuBack>
+              <MenuSeparator />
+              <MenuItem icon={Download} onSelect={pick(() => void downloadAudio("mic.wav", "Я"))}>
+                Мой голос
+              </MenuItem>
+              <MenuItem icon={Download} onSelect={pick(() => void downloadAudio("system.wav", "Собеседник"))}>
+                Собеседник
+              </MenuItem>
+            </>
+          ) : menuPage === "lang" ? (
+            <>
+              <MenuBack onSelect={() => setMenuPage("main")}>Язык разговора</MenuBack>
+              <MenuSeparator />
+              <MenuItem checked={lang === "ru"} onSelect={pick(() => changeLanguage("ru"))}>
+                Русский
+              </MenuItem>
+              <MenuItem checked={lang === "en"} onSelect={pick(() => changeLanguage("en"))}>
+                English
+              </MenuItem>
+              {hasTranscript && <p className="menu-note">Подействует, когда расшифруете заново.</p>}
+            </>
+          ) : (
+            <>
+              <MenuItem icon={PencilLine} onSelect={pick(() => setDetails(true))}>
+                Название и участники…
+              </MenuItem>
+              {onMove && (
+                <MenuItem icon={Folder} submenu onSelect={() => setMenuPage("folder")}>
+                  В папку
+                </MenuItem>
+              )}
+              <MenuSeparator />
+              {isImported ? (
+                <MenuItem icon={AudioLines} onSelect={pick(() => void downloadAudio("audio.wav", "запись"))}>
+                  Скачать запись
+                </MenuItem>
+              ) : (
+                <>
+                  <MenuItem
+                    icon={AudioLines}
+                    title="Вы и собеседник на одной дорожке (WAV)"
+                    onSelect={pick(() => void downloadAudio("merged.wav", "весь разговор"))}
+                  >
+                    Скачать весь разговор
+                  </MenuItem>
+                  <MenuItem icon={Download} submenu onSelect={() => setMenuPage("tracks")}>
+                    Скачать одну дорожку
+                  </MenuItem>
+                </>
+              )}
+              <MenuItem icon={FolderOpen} title="Дорожки, весь разговор и расшифровка" onSelect={pick(() => void openFolder())}>
+                Открыть папку встречи
+              </MenuItem>
+              <MenuSeparator />
+              <MenuItem
+                icon={Scissors}
+                disabled={transcribing}
+                title={transcribing ? "Будет доступно после расшифровки" : undefined}
+                onSelect={pick(() => setEditorOpen(true))}
+              >
+                Вырезать из записи…
+              </MenuItem>
+              {hasTranscript && (
+                <MenuItem icon={Replace} onSelect={pick(() => setFixesOpen(true))}>
+                  Заменить слово везде…
+                </MenuItem>
+              )}
+              {hasTranscript && aiReady && (
+                <MenuItem
+                  icon={WandSparkles}
+                  disabled={transcribing || aiFix.running || refine.running}
+                  title="Слова, термины и пунктуация по смыслу. На сервер ИИ уходит только текст, всё можно вернуть"
+                  onSelect={pick(() => {
+                    setTab("transcript");
+                    startAiFix();
+                  })}
+                >
+                  Исправить текст с ИИ
+                </MenuItem>
+              )}
+              <MenuItem icon={Languages} submenu hint={lang === "en" ? "English" : "Русский"} onSelect={() => setMenuPage("lang")}>
+                Язык разговора
+              </MenuItem>
+              {hasTranscript && (
+                <MenuItem
+                  icon={RefreshCw}
+                  disabled={transcribing}
+                  title="Ваши правки и дописанные реплики сохранятся"
+                  onSelect={pick(() => {
+                    setTab("transcript");
+                    doTranscribe();
+                  })}
+                >
+                  Расшифровать заново
+                </MenuItem>
+              )}
+              {onDelete && (
+                <>
+                  <MenuSeparator />
+                  <MenuItem icon={Trash2} danger onSelect={pick(() => setConfirmDelete(true))}>
+                    Удалить встречу…
+                  </MenuItem>
+                </>
+              )}
+            </>
+          )}
+        </Menu>
+      )}
+
+      <PlayerBar
+        playing={playing}
+        waiting={playing && !mediaReady}
+        time={time}
+        duration={duration || meeting.duration_secs}
+        ready={duration > 0}
+        rate={rate}
+        wave={wave}
+        transcript={transcript}
+        onToggle={togglePlay}
+        onSeek={seek}
+        onRate={changeRate}
+        onAddTurn={hasTranscript && !transcribing && !editing && shownTab === "transcript" ? addAtPlayhead : undefined}
+      />
         <audio
           ref={micRef}
           src={micUrl || undefined}
@@ -1041,187 +1254,188 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
             tracksReady();
           }}
         />
-      </div>
 
-      <div className="card">
-        <div className="card-head">
-          <h3>Расшифровка</h3>
-          <div className="spacer" />
-          {transcribing ? (
-            <span className="muted transcribing">
-              <span className="spin">◜</span> {stageLabel}…
-            </span>
-          ) : editing ? (
-            <div className="btn-row">
-              <button className="btn ghost" onClick={cancelEdit}>
-                Отмена
-              </button>
-              <button
-                className="btn primary"
-                onClick={saveEdit}
-                title="Сохранить правки расшифровки"
-              >
-                ✓ Сохранить
-              </button>
-            </div>
-          ) : hasTranscript ? (
-            <div className="btn-row">
-              <button
-                className="btn ghost"
-                onClick={() => setShowExport(true)}
-                title="Word, Markdown, текст или субтитры — со стенограммой и ИИ-отчётами"
-              >
-                ⬇ Экспорт
-              </button>
-              <CopyButton
-                className="btn ghost icon-btn"
-                text={() => transcriptToPlain(shown!, nameOf)}
-                label="📋"
-                doneLabel="✓"
-                title="Скопировать текст расшифровки без Markdown"
-              />
-              {isAiConfigured(getSettings()) && (
-                <button
-                  className="btn ghost icon-btn"
-                  onClick={startAiFix}
-                  disabled={aiFix.running || refine.running}
-                  title={
-                    refine.running
-                      ? "Подождите, пока закончится уточнение трудных мест"
-                      : "ИИ-правка: исправить неверно услышанные слова, термины и пунктуацию по смыслу (на сервер ИИ уходит только текст)"
-                  }
-                  aria-label="ИИ-правка расшифровки"
-                >
-                  ✨
-                </button>
-              )}
-              <button
-                className="btn ghost icon-btn"
-                onClick={startEdit}
-                title="Исправить ошибки распознавания"
-                aria-label="Редактировать расшифровку"
-              >
-                ✎
-              </button>
-              {languageSelect}
-              <button
-                className="btn ghost icon-btn"
-                onClick={doTranscribe}
-                title="Расшифровать заново (ваши правки и дописанные реплики сохранятся)"
-                aria-label="Расшифровать заново"
-              >
-                ↻
-              </button>
-            </div>
-          ) : (
-            <div className="btn-row">
-              {speakerSelect}
-              {languageSelect}
-              <button className="btn primary" onClick={doTranscribe}>
-                Расшифровать
-              </button>
-            </div>
-          )}
+      {shownErrors.map((text) => (
+        <div className="banner mv-banner" key={text} aria-live="polite">
+          <span>{text}</span>
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() => openBugReport({ title: "Ошибка во встрече", what: text })}
+          >
+            Сообщить об ошибке
+          </button>
+          <CopyLogButton className="link-btn" />
         </div>
-        {transcribing ? (
-          <div className="card-body">
-            <div className="progress">
-              <div className="progress-bar" style={{ width: `${percent}%` }} />
-            </div>
-            <p className="muted" style={{ marginTop: 10 }}>
-              {stageLabel}
-              {total > 0 ? ` · фрагмент ${done}/${total}` : ""} ·{" "}
-              {Math.round(percent)}%.{" "}
-              {downloading
-                ? "Модель скачивается только один раз — дальше всё работает офлайн."
-                : "Можно открыть другие встречи — расшифровка не прервётся."}
-            </p>
-          </div>
-        ) : (
-          <>
-          {hasTranscript && !editing && !isSolo && (
-            <SpeakersPanel
-              transcript={transcript!}
-              labels={labels}
-              recorded={!allVoices}
-              count={speakerSel}
-              canRecluster={hasVoices}
-              busy={reclustering}
-              onRename={updateLabel}
-              onCount={changeCount}
-              onMerge={mergeVoice}
-              onPlaySample={playSample}
-            />
-          )}
-          {notice && <p className="hint voices-notice">{notice}</p>}
-          {aiFix.running ? (
-            <div className="refine-pill" role="status">
-              <span className="refine-dot" aria-hidden="true" />
-              ИИ исправляет ошибки распознавания{aiFix.total > 0 ? ` · ${aiFix.done} из ${aiFix.total}` : "…"}
-            </div>
-          ) : aiFix.undo && !transcribing ? (
-            <div className="refine-pill idle">
-              {aiFix.changed !== null ? `ИИ исправил реплик: ${aiFix.changed}` : "Текст исправлен ИИ"}
-              <button type="button" className="link-btn" onClick={() => void undoAiFix()}>
-                Вернуть как было
-              </button>
-            </div>
-          ) : aiFix.changed === 0 ? (
-            <div className="refine-pill idle">ИИ проверил расшифровку — ошибок не нашёл</div>
-          ) : null}
-          {refine.running ? (
-            <div className="refine-pill" role="status">
-              <span className="refine-dot" aria-hidden="true" />
-              Уточняю трудные места{refine.total > 0 ? ` · ${refine.done} из ${refine.total}` : ""}
-              {refine.improved > 0 ? ` · улучшено ${refine.improved}` : ""}
-              <button type="button" className="link-btn" onClick={stopRefine}>
-                Остановить
-              </button>
-            </div>
-          ) : refine.pending > 0 && !transcribing ? (
-            <div className="refine-pill idle">
-              Осталось уточнить трудных мест: {refine.pending}
-              <button type="button" className="link-btn" onClick={startRefine}>
-                Продолжить
-              </button>
-            </div>
-          ) : null}
-          <TranscriptView
-            transcript={editing ? draft : shown}
-            activeIndex={activeIndex}
-            labels={labels}
-            onSeek={seek}
-            editing={editing}
-            speakerOptions={speakers}
-            onEditText={editText}
-            onEditSpeaker={editSpeaker}
-            onReassign={isSolo ? undefined : reassign}
-            onSaveText={saveText}
-            getEditBase={() => savedAtRender}
-            getEditDraft={() => uiTranscript.current}
-            rawText={(i) => transcript?.segments[i]?.text ?? ""}
-            gaps={gaps}
-            onPlayRange={playSample}
-            onRecognizeGap={recognizeGap}
-            onAddManual={addManual}
-            onAddAfter={addAfter}
-            openRequest={openRequest}
-            whyMissed={whyMissed}
-            onDeleteSegment={deleteSegment}
-          />
-          </>
-        )}
-      </div>
+      ))}
 
-      {hasTranscript && <MeetingCorrections key={meeting.id} id={meeting.id} disabled={transcribing || editing || refine.running || aiFix.running} />}
-      <AiPanel
-        meeting={meeting}
-        labels={labels}
-        hasTranscript={hasTranscript}
-        reports={reports}
-        onReport={(kind, text) => setReports((r) => ({ ...r, [kind]: text }))}
-        onMetaSaved={onMetaSaved}
-      />
+      {hasTabs ? (
+        <>
+          <div className="tabs">
+            <Segmented
+              label="Разделы встречи"
+              role="tablist"
+              className="wide"
+              value={shownTab}
+              onChange={setTab}
+              disabled={editing}
+              options={[
+                { value: "summary", label: "Итоги" },
+                { value: "transcript", label: "Стенограмма" },
+                ...(hasVoicesTab ? [{ value: "voices" as const, label: "Голоса" }] : []),
+              ]}
+            />
+          </div>
+
+          {/* Вкладки не размонтируются: черновики и ответ ИИ не теряются. */}
+          <div className="pane" role="tabpanel" aria-label="Итоги" hidden={shownTab !== "summary"}>
+            <AiPanel
+              meeting={meeting}
+              labels={labels}
+              hasTranscript={hasTranscript}
+              reports={reports}
+              onReport={(kind, text) => setReports((r) => ({ ...r, [kind]: text }))}
+              onMetaSaved={onMetaSaved}
+              kind={reportKind}
+              onKind={setReportKind}
+              notes={notesCard}
+            />
+          </div>
+
+          <div className="pane" role="tabpanel" aria-label="Стенограмма" hidden={shownTab !== "transcript"}>
+            <div className="scroll">
+              <article className="page">
+                {transcribing ? (
+                  progressCard
+                ) : !hasTranscript && !editing ? (
+                  startCard
+                ) : (
+                  <>
+                    {notice && <p className="status-line">{notice}</p>}
+                    {aiFix.running ? (
+                      <div className="status-line" role="status">
+                        <span className="spinner" aria-hidden="true" />
+                        ИИ исправляет ошибки распознавания{aiFix.total > 0 ? `: ${aiFix.done} из ${aiFix.total}` : "…"}
+                      </div>
+                    ) : aiFix.undo ? (
+                      <div className="status-line">
+                        {aiFix.changed !== null ? `ИИ исправил реплик: ${aiFix.changed}` : "Текст исправлен ИИ"}
+                        <button type="button" className="link-btn" onClick={() => void undoAiFix()}>
+                          Вернуть как было
+                        </button>
+                      </div>
+                    ) : aiFix.changed === 0 ? (
+                      <div className="status-line">ИИ проверил расшифровку и ошибок не нашёл</div>
+                    ) : null}
+                    {refine.running ? (
+                      <div className="status-line" role="status">
+                        <span className="spinner" aria-hidden="true" />
+                        Уточняю трудные места{refine.total > 0 ? `: ${refine.done} из ${refine.total}` : ""}
+                        {refine.improved > 0 ? `, улучшено ${refine.improved}` : ""}
+                        <button type="button" className="link-btn" onClick={stopRefine}>
+                          Остановить
+                        </button>
+                      </div>
+                    ) : refine.pending > 0 ? (
+                      <div className="status-line">
+                        Осталось уточнить трудных мест: {refine.pending}
+                        <button type="button" className="link-btn" onClick={startRefine}>
+                          Продолжить
+                        </button>
+                      </div>
+                    ) : null}
+                    <TranscriptView
+                      transcript={editing ? draft : shown}
+                      activeIndex={activeIndex}
+                      labels={labels}
+                      onSeek={seek}
+                      editing={editing}
+                      speakerOptions={speakers}
+                      onEditText={editText}
+                      onEditSpeaker={editSpeaker}
+                      onReassign={isSolo ? undefined : reassign}
+                      onSaveText={saveText}
+                      getEditBase={() => savedAtRender}
+                      getEditDraft={() => uiTranscript.current}
+                      rawText={(i) => transcript?.segments[i]?.text ?? ""}
+                      gaps={gaps}
+                      onPlayRange={playSample}
+                      onRecognizeGap={recognizeGap}
+                      onAddManual={addManual}
+                      onAddAfter={addAfter}
+                      openRequest={openRequest}
+                      whyMissed={whyMissed}
+                      onDeleteSegment={deleteSegment}
+                    />
+                  </>
+                )}
+              </article>
+            </div>
+          </div>
+
+          {hasVoicesTab && (
+            <div className="pane" role="tabpanel" aria-label="Голоса" hidden={shownTab !== "voices"}>
+              <div className="scroll">
+                <article className="page">
+                  {notice && <p className="status-line">{notice}</p>}
+                  <SpeakersPanel
+                    transcript={transcript!}
+                    labels={labels}
+                    recorded={!allVoices}
+                    count={speakerSel}
+                    canRecluster={hasVoices}
+                    busy={reclustering || transcribing}
+                    onRename={updateLabel}
+                    onCount={changeCount}
+                    onMerge={mergeVoice}
+                    onPlaySample={playSample}
+                  />
+                </article>
+              </div>
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="scroll">
+          <article className="page">
+            {transcribing ? (
+              progressCard
+            ) : loaded || meeting.status === "recorded" ? (
+              startCard
+            ) : null}
+            {notesCard}
+          </article>
+        </div>
+      )}
+
+      {details && (
+        <MeetingEditDialog
+          meeting={{ ...meeting, title, participants, topic, notes }}
+          focus="title"
+          onCancel={() => setDetails(false)}
+          onSave={saveDetails}
+        />
+      )}
+      {fixesOpen && (
+        <Sheet label="Заменить слово везде" onClose={fixesBusy ? undefined : () => setFixesOpen(false)}>
+          <MeetingCorrections
+            id={meeting.id}
+            disabled={transcribing || editing || refine.running || aiFix.running}
+            onClose={() => setFixesOpen(false)}
+            onBusy={setFixesBusy}
+          />
+        </Sheet>
+      )}
+      {confirmDelete && (
+        <ConfirmDialog
+          message="Удалить эту встречу? Запись и расшифровка будут стёрты безвозвратно."
+          onConfirm={() => {
+            setConfirmDelete(false);
+            onDelete?.();
+          }}
+          onCancel={() => setConfirmDelete(false)}
+        />
+      )}
       {showExport && (
         <ExportModal
           meeting={meeting}
