@@ -5,6 +5,13 @@ import { listen } from "@tauri-apps/api/event";
 import type { ExportTrack, Meeting, ReportKind, Transcript, TranscribeState } from "../types";
 import { api, releaseUrl } from "../api";
 import { logError } from "../log";
+
+/// Состояние <audio> для лога: схема ссылки, готовность, код ошибки медиа.
+function mediaState(a: HTMLMediaElement): string {
+  const scheme = (a.currentSrc || a.src || "none").split(":")[0];
+  const err = a.error ? `err=${a.error.code} ${a.error.message}` : "err=-";
+  return `src=${scheme} ready=${a.readyState} net=${a.networkState} ${err}`.trim();
+}
 import { getMeetingLanguage, setMeetingLanguage } from "../language";
 import { getLabels, setLabels as saveLabels, nameForSpeaker } from "../labels";
 import type { SpeakerLabels } from "../labels";
@@ -152,6 +159,18 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
   const [notice, setNotice] = useState("");
   // Прослушивание образца голоса: где остановиться.
   const stopAtRef = useRef<number | null>(null);
+  // ▶ нажали, пока запись ещё грузится (длинная встреча — сотни МБ): играть,
+  // как только она будет готова, а не падать с AbortError.
+  const wantPlayRef = useRef(false);
+  const [mediaReady, setMediaReady] = useState(false);
+  // Дорожки ещё грузятся (false — загружены или не загрузились).
+  const [audioLoading, setAudioLoading] = useState(true);
+  // Готовность элементов: при двух дорожках играть, только когда готовы обе.
+  const micReadyRef = useRef(false);
+  const sysReadyRef = useRef(false);
+  // Номер запроса play(): пауза/смена записи делают прежний запрос устаревшим,
+  // его AbortError уже ничего не значит.
+  const playReqRef = useRef(0);
   const updateSpeakerSel = (v: string) => {
     setSpeakerSel(v);
     localStorage.setItem(`3uxo.speakers.${meeting.id}`, v);
@@ -313,27 +332,47 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
     setMicUrl("");
     setSysUrl("");
     setPlaying(false);
-    const take = (url: string, update: (u: string) => void) => {
-      if (!alive) { releaseUrl(url); return; }
-      urls.push(url);
-      update(url);
+    setMediaReady(false);
+    setAudioLoading(true);
+    wantPlayRef.current = false;
+    micReadyRef.current = false;
+    sysReadyRef.current = false;
+    playReqRef.current++;
+    const keep = (url: string) => {
+      if (alive) urls.push(url);
+      else releaseUrl(url);
+      return alive;
     };
     (async () => {
       try {
-        take(await api.mergedUrl(meeting.id, bust), setMicUrl);
+        const url = await api.mergedUrl(meeting.id, bust);
+        if (keep(url)) setMicUrl(url);
         return;
       } catch (e) {
         logError(`merged audio ${meeting.id}`, e);
       }
       try {
         if (isImported) {
-          take(await api.trackUrl(meeting.id, "audio.wav", bust), setMicUrl);
+          const url = await api.trackUrl(meeting.id, "audio.wav", bust);
+          if (keep(url)) setMicUrl(url);
         } else {
-          take(await api.trackUrl(meeting.id, "mic.wav", bust), setMicUrl);
-          take(await api.trackUrl(meeting.id, "system.wav", bust), setSysUrl);
+          // Обе дорожки — разом: иначе ▶ заиграет «Я» без собеседника.
+          const mic = await api.trackUrl(meeting.id, "mic.wav", bust);
+          if (!keep(mic)) return;
+          const sys = await api.trackUrl(meeting.id, "system.wav", bust);
+          if (!keep(sys)) return;
+          setMicUrl(mic);
+          setSysUrl(sys);
         }
       } catch (e) {
-        if (alive) setError(`Не удалось загрузить запись: ${String(e)}`);
+        logError(`tracks ${meeting.id}`, e);
+        if (alive) {
+          wantPlayRef.current = false;
+          setPlaying(false);
+          setError(`Не удалось загрузить запись: ${String(e)}`);
+        }
+      } finally {
+        if (alive) setAudioLoading(false);
       }
     })();
     return () => {
@@ -395,24 +434,64 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
     [transcript],
   );
 
+  const startPlayback = () => {
+    const mic = micRef.current;
+    if (!mic) return;
+    // Своего регулятора громкости у плеера нет — элемент всегда на 100 %
+    // (если кто-то его приглушил, это видно в логе). Громкость потока в
+    // системном микшере — отдельно, её приложение не трогает.
+    for (const el of [mic, sysRef.current]) {
+      if (!el) continue;
+      if (el.volume !== 1 || el.muted) logError(`audio ${meeting.id}`, `volume ${el.volume}${el.muted ? " muted" : ""} → 1`);
+      el.volume = 1;
+      el.muted = false;
+    }
+    const req = ++playReqRef.current;
+    const sys = sysUrl && sysRef.current && !sysRef.current.error ? sysRef.current : null;
+    void Promise.all([mic.play(), ...(sys ? [sys.play()] : [])])
+      .then(() => {
+        if (req === playReqRef.current) setPlaying(true);
+      })
+      .catch((e) => {
+        // Пауза или смена записи, пока play() ждал, — запрос уже отменён.
+        if (req !== playReqRef.current) return;
+        mic.pause();
+        sysRef.current?.pause();
+        setPlaying(false);
+        logError(`play ${meeting.id} (${mediaState(mic)})`, e);
+        setError(`Не удалось воспроизвести запись: ${String(e)}`);
+      });
+    setPlaying(true);
+  };
+
+  // Плеер готов, когда загрузилась запись (при двух дорожках — обе); ▶,
+  // нажатый раньше, срабатывает здесь.
+  const tracksReady = () => {
+    if (!micReadyRef.current || (sysUrl && !sysReadyRef.current)) return;
+    setMediaReady(true);
+    if (wantPlayRef.current) {
+      wantPlayRef.current = false;
+      startPlayback();
+    }
+  };
+
   const togglePlay = () => {
     stopAtRef.current = null;
     const mic = micRef.current;
     if (!mic) return;
     if (playing) {
+      wantPlayRef.current = false;
+      playReqRef.current++;
       mic.pause();
       sysRef.current?.pause();
       setPlaying(false);
-    } else {
-      void Promise.all([mic.play(), ...(sysUrl && sysRef.current ? [sysRef.current.play()] : [])])
-        .then(() => setPlaying(true))
-        .catch((e) => {
-          mic.pause();
-          sysRef.current?.pause();
-          setPlaying(false);
-          setError(`Не удалось воспроизвести запись: ${String(e)}`);
-        });
+    } else if (!mediaReady) {
+      // Запись не загрузилась — ждать нечего (ошибка уже показана).
+      if (!audioLoading && !micUrl) return;
+      wantPlayRef.current = true;
       setPlaying(true);
+    } else {
+      startPlayback();
     }
   };
 
@@ -420,11 +499,8 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
   const playSample = (start: number, end: number) => {
     stopAtRef.current = end;
     seek(start);
-    const mic = micRef.current;
-    if (!mic) return;
-    void mic.play().catch(() => {});
-    void sysRef.current?.play().catch(() => {});
-    setPlaying(true);
+    if (!micRef.current) return;
+    startPlayback();
   };
 
   const seek = (t: number) => {
@@ -837,7 +913,7 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
               style={{ ["--p" as string]: `${pct}%` } as CSSProperties}
             />
             <div className="times">
-              <span>{clock(time)}</span>
+              <span>{playing && !mediaReady ? "Загружаю запись…" : clock(time)}</span>
               <span>{clock(duration)}</span>
             </div>
           </div>
@@ -937,15 +1013,34 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
           onLoadedMetadata={() => {
             const d = micRef.current?.duration;
             if (d && Number.isFinite(d)) setDuration(d);
+            micReadyRef.current = true;
+            tracksReady();
           }}
           onError={() => {
+            wantPlayRef.current = false;
             setPlaying(false);
+            if (micUrl && micRef.current) logError(`audio ${meeting.id}`, mediaState(micRef.current));
             if (micUrl) setError("Не удалось загрузить звуковую дорожку.");
           }}
           onEnded={() => { sysRef.current?.pause(); setPlaying(false); }}
           preload="metadata"
         />
-        <audio ref={sysRef} src={sysUrl || undefined} preload="metadata" />
+        <audio
+          ref={sysRef}
+          src={sysUrl || undefined}
+          preload="metadata"
+          onLoadedMetadata={() => {
+            sysReadyRef.current = true;
+            tracksReady();
+          }}
+          onError={() => {
+            // Без дорожки собеседника — играет хотя бы своя.
+            if (!sysUrl || !sysRef.current) return;
+            logError(`audio system ${meeting.id}`, mediaState(sysRef.current));
+            sysReadyRef.current = true;
+            tracksReady();
+          }}
+        />
       </div>
 
       <div className="card">

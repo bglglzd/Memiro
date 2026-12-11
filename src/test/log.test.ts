@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { logInfo, logError, getLogText, clearLog, setAppInfo } from "../log";
+import { logInfo, logError, getLogText, clearLog, setAppInfo, persistable } from "../log";
 
 describe("log", () => {
   beforeEach(() => clearLog());
@@ -20,5 +20,12 @@ describe("log", () => {
     logInfo("x");
     clearLog();
     expect(getLogText()).not.toContain("INFO x");
+  });
+
+  it("persistable drops AI server response bodies and personal data", () => {
+    const msg = 'generate_report: HTTP 400: {"error":"bad input: Иван сказал про сделку"}\nmore';
+    const out = persistable(msg);
+    expect(out).toBe("generate_report: HTTP 400 (ответ сервера не сохраняется)");
+    expect(persistable("open /home/brad/x key sk-abcdefghijkl")).toBe("open /home/~/x key sk-***");
   });
 });

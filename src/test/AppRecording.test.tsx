@@ -191,4 +191,15 @@ describe("recording error recovery", () => {
       screen.queryByText(/голоса собеседников не записываются/),
     ).not.toBeInTheDocument();
   });
+
+  it("tells the user when voices were not separated but the transcript was kept", async () => {
+    render(<App />);
+    await screen.findByRole("button", { name: /На паузе — завершить/ });
+    await act(async () => {
+      fixture.listeners.get("transcribe-warning")!({
+        payload: "Голоса не разделились — текст сохранён без разделения.",
+      });
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("Голоса не разделились");
+  });
 });

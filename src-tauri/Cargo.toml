@@ -34,6 +34,11 @@ uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 uxo-core = { path = "../core" }
 
+# Linux: «Открыть папку» через D-Bus FileManager1.ShowFolders — работает и в
+# песочнице, где xdg-open/gio запрещены (zbus уже есть в дереве через opener).
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5"
+
 [features]
 # Реальная транскрибация на Whisper (CPU).
 whisper = ["uxo-core/whisper"]
