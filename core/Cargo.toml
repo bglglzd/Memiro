@@ -105,3 +105,7 @@ required-features = ["diarize"]
 [[example]]
 name = "echo_eval"
 required-features = ["diarize", "parakeet"]
+
+[[example]]
+name = "whisper_bench"
+required-features = ["whisper"]

@@ -31,7 +31,7 @@ jobs:
         with:
           node-version: 24
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.99.1 # new build-dir layout (1.100+) breaks ort-sys copy-dylibs
 
       # Whisper.cpp (whisper-rs) собирается через bindgen — нужен libclang.
       - name: Install LLVM (libclang for whisper-rs)
@@ -92,7 +92,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.99.1 # new build-dir layout (1.100+) breaks ort-sys copy-dylibs
       - name: Install frontend dependencies
         run: npm ci
       # screencapturekit → apple-metal собирает Swift-мост под SDK macOS 26
