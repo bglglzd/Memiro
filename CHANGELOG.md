@@ -3,7 +3,7 @@
 All notable changes to Memiro AI. Versions follow [Semantic Versioning](https://semver.org/);
 installers for every version are on [GitHub Releases](https://github.com/bglglzd/Memiro/releases).
 
-## Unreleased
+## [0.15.0] — 2026-12-11
 
 ### Added
 - **The whole conversation in one file.** Every recorded meeting now has a combined track — you and the other side together, levels matched, no clipping (`merged.wav` in the meeting folder). The player plays it, and «⬇ Весь разговор» saves it; your and the other side's tracks can still be downloaded separately.
