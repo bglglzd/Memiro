@@ -712,7 +712,7 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved }: 
 
   const languageSelect = (
     <select
-      className="speaker-count"
+      className="speaker-count meeting-lang"
       value={lang}
       onChange={(e) => {
         const v = e.target.value === "en" ? "en" : "ru";
