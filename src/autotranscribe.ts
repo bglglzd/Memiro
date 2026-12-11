@@ -31,13 +31,16 @@ export const DEFAULT_TITLE = "Новая встреча";
 
 /// Что нужно привести в порядок: записи без расшифровки и расшифрованные
 /// встречи без названия (название не правили вручную и ИИ его не ставил).
+/// `nameLater` — нерасшифрованные без названия: их назовут после расшифровки.
 export function tidyTargets(
   meetings: Meeting[],
   titleIsAuto: (id: string) => boolean,
-): { transcribe: Meeting[]; name: Meeting[] } {
+): { transcribe: Meeting[]; name: Meeting[]; nameLater: Meeting[] } {
   const untitled = (m: Meeting) => (m.title.trim() === "" || m.title.trim() === DEFAULT_TITLE) && titleIsAuto(m.id);
+  const transcribe = meetings.filter((m) => m.status === "recorded" && m.duration_secs >= MIN_AUTO_SECS);
   return {
-    transcribe: meetings.filter((m) => m.status === "recorded" && m.duration_secs >= MIN_AUTO_SECS),
+    transcribe,
     name: meetings.filter((m) => m.status === "transcribed" && untitled(m)),
+    nameLater: transcribe.filter(untitled),
   };
 }

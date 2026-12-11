@@ -35,14 +35,17 @@ describe("speakerPref", () => {
 describe("tidyTargets", () => {
   it("lists untranscribed recordings and untitled transcribed meetings", () => {
     const list = [
-      m("rec", "2026-12-01T10:00:00Z"),
+      m("rec", "2026-12-01T10:00:00Z", { title: "aleks" }),
+      m("rec-untitled", "2026-12-01T10:00:00Z", { title: "Новая встреча" }),
       m("blip", "2026-12-01T10:00:00Z", { duration_secs: 2 }),
       m("untitled", "2026-12-01T10:00:00Z", { status: "transcribed", title: "Новая встреча" }),
       m("named", "2026-12-01T10:00:00Z", { status: "transcribed", title: "юра" }),
       m("edited", "2026-12-01T10:00:00Z", { status: "transcribed", title: "Новая встреча" }),
     ];
     const t = tidyTargets(list, (id) => id !== "edited");
-    expect(t.transcribe.map((x) => x.id)).toEqual(["rec"]);
+    expect(t.transcribe.map((x) => x.id)).toEqual(["rec", "rec-untitled"]);
     expect(t.name.map((x) => x.id)).toEqual(["untitled"]);
+    // Нерасшифрованные без названия назовут после расшифровки — их тоже считаем.
+    expect(t.nameLater.map((x) => x.id)).toEqual(["rec-untitled"]);
   });
 });
