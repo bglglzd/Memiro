@@ -326,6 +326,26 @@ impl Compacted {
     }
 }
 
+impl Compacted {
+    /// Реплика из склейки → время в исходной записи. Если реплика задела
+    /// несколько кусков (Whisper склеил фразы через стык), она относится к
+    /// куску, где её больше всего, и не растягивается на вырезанную тишину.
+    pub fn span_to_original(&self, start: f64, end: f64, rate: usize) -> (f64, f64) {
+        let (a, b) = ((start.max(0.0) * rate as f64) as usize, (end.max(start).max(0.0) * rate as f64) as usize);
+        let mut best: Option<(usize, usize)> = None;
+        for (k, &(c, _, len)) in self.map.iter().enumerate() {
+            let ov = b.min(c + len).saturating_sub(a.max(c));
+            if best.map_or(true, |(_, o)| ov > o) {
+                best = Some((k, ov));
+            }
+        }
+        let Some((k, _)) = best else { return (start, end) };
+        let (c, o, len) = self.map[k];
+        let clamp = |p: usize| (o + p.clamp(c, c + len) - c) as f64 / rate as f64;
+        (clamp(a), clamp(b.max(a)))
+    }
+}
+
 /// Убирает длинную тишину: кадры по 30 мс громче порога — речь; к ним
 /// добавляется `pad` с каждой стороны, паузы короче `max_gap` остаются
 /// внутри куска; куски склеиваются через `joint` тишины. Порог — по шуму
@@ -552,5 +572,15 @@ mod tests {
         let noisy: Vec<f32> = (0..32_000).map(|i| if i % 2 == 0 { 0.05 } else { -0.05 }).collect();
         let c = compact_speech(&noisy, 16_000, 1_600, 16_000, 8_000);
         assert_eq!(c.samples.len(), 32_000, "ровный шум не режется");
+    }
+
+    #[test]
+    fn segment_across_a_join_stays_inside_one_speech_span() {
+        let c = Compacted { samples: vec![0.0; 3_000], map: vec![(0, 1_000, 1_000), (1_500, 10_000, 1_500)] };
+        // Реплика 0.8–2.5 с склейки: 0.2 с в первом куске, 1.0 с во втором.
+        let (a, b) = c.span_to_original(0.8, 2.5, 1000);
+        assert_eq!((a, b), (10.0, 11.0));
+        let (a, b) = c.span_to_original(0.1, 0.5, 1000);
+        assert_eq!((a, b), (1.1, 1.5));
     }
 }

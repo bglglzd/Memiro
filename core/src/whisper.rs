@@ -221,8 +221,9 @@ impl WhisperTranscriber {
         }
         let (mut segments, prob) = self.transcribe_windows(&compact.samples, window_secs, on_progress, fast)?;
         for s in &mut segments {
-            s.start_secs = compact.to_original(s.start_secs, sr);
-            s.end_secs = compact.to_original(s.end_secs, sr).max(s.start_secs);
+            let (a, b) = compact.span_to_original(s.start_secs, s.end_secs, sr);
+            s.start_secs = a;
+            s.end_secs = b;
         }
         Ok((segments, prob))
     }

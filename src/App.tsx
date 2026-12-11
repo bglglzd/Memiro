@@ -54,6 +54,8 @@ export default function App() {
   );
   // Состояние расшифровок по id — живёт на уровне приложения.
   const [trans, setTrans] = useState<Record<string, TranscribeState>>({});
+  const transRef = useRef(trans);
+  transRef.current = trans;
 
   const refresh = useCallback(async () => {
     setMeetings(await api.listMeetings());
@@ -259,13 +261,16 @@ export default function App() {
   const autoStarted = useRef(new Set<string>());
   const autoBusy = useRef(false);
   const transcribeNewRecordings = useCallback(async () => {
-    if (getSettings().autoTranscribe === false || autoBusy.current) return;
+    const s = getSettings();
+    // Распознавание на сервере отправляет звук — только по явному нажатию.
+    if (s.autoTranscribe === false || s.whisper.engine === "server" || autoBusy.current) return;
     autoBusy.current = true;
     try {
       for (;;) {
         const next = pickNewRecordings(await api.listMeetings(), sessionStart.current, autoStarted.current)[0];
         if (!next) break;
         autoStarted.current.add(next.id);
+        if (transRef.current[next.id]?.running) continue;
         const isSolo = localStorage.getItem(`3uxo.solo.${next.id}`) === "1";
         await startTranscription(next.id, isSolo ? 1 : speakerPref(next.id), isSolo);
         void api.mergedAudio(next.id).catch(() => {});
@@ -292,16 +297,22 @@ export default function App() {
   // этого ИИ сам даст название и итоги), расшифрованные без названия — назвать.
   const [tidyBusy, setTidyBusy] = useState(false);
   const tidy = tidyTargets(meetings, titleIsAuto);
+  const canName = isAiConfigured(getSettings()) && getSettings().aiAuto.title;
   const runTidy = useCallback(async () => {
     if (tidyBusy) return;
     setTidyBusy(true);
     try {
       const t = tidyTargets(await api.listMeetings(), titleIsAuto);
-      for (const m of t.name) {
-        if (await runAutoAi(m)) await refresh();
+      if (canName) {
+        for (const m of t.name) {
+          if (await runAutoAi(m)) await refresh();
+        }
       }
       for (const m of t.transcribe) {
-        if (trans[m.id]?.running) continue;
+        // Встречу могли уже расшифровать вручную, пока шла очередь.
+        if (transRef.current[m.id]?.running) continue;
+        const fresh = await api.getMeeting(m.id).catch(() => null);
+        if (!fresh || fresh.status !== "recorded") continue;
         autoStarted.current.add(m.id);
         const isSolo = localStorage.getItem(`3uxo.solo.${m.id}`) === "1";
         await startTranscription(m.id, isSolo ? 1 : speakerPref(m.id), isSolo);
@@ -313,7 +324,7 @@ export default function App() {
       setTidyBusy(false);
       await refresh().catch(() => {});
     }
-  }, [tidyBusy, refresh, startTranscription, trans]);
+  }, [tidyBusy, canName, refresh, startTranscription]);
 
   const handleStart = async () => {
     try {
@@ -455,7 +466,7 @@ export default function App() {
           setNavOpen(false);
         }}
         onDelete={handleDelete}
-        tidy={{ transcribe: tidy.transcribe.length, name: isAiConfigured(getSettings()) ? tidy.name.length : 0, busy: tidyBusy, onRun: () => void runTidy() }}
+        tidy={{ transcribe: tidy.transcribe.length, name: canName ? tidy.name.length : 0, busy: tidyBusy, onRun: () => void runTidy() }}
         onEdit={handleEdit}
         collections={collections}
         onCreateFolder={(name) => listAction(() => api.createCollection(name), "Не удалось создать папку")}

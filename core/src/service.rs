@@ -484,6 +484,8 @@ fn wav_len(p: &Path) -> Option<u32> {
 /// записи собеседник звучал бы дважды.
 pub fn merged_audio(data_root: &Path, id: &str) -> AppResult<PathBuf> {
     validate_id(id)?;
+    let lock = audio_lock(id);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     let dir = meeting_dir(data_root, id);
     let (mic, system, single) = (dir.join("mic.wav"), dir.join("system.wav"), dir.join("audio.wav"));
     if !mic.exists() && !system.exists() {
@@ -506,6 +508,17 @@ pub fn merged_audio(data_root: &Path, id: &str) -> AppResult<PathBuf> {
     }
     crate::mixdown::mix_files(&sources[0], sources.get(1).map(|p| p.as_path()), &dst)?;
     Ok(dst)
+}
+
+/// Замок файлов аудио встречи: сборка сводной записи, правка и откат не
+/// идут одновременно (иначе два запроса пишут один `merged.wav.part`, а
+/// правка посреди сборки оставит устаревший файл «свежим»).
+fn audio_lock(id: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, OnceLock};
+    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+    let mut map = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    map.entry(id.to_string()).or_default().clone()
 }
 
 /// Сводная запись устарела после правки или отката аудио.
@@ -581,6 +594,8 @@ fn backup_originals(dir: &Path, tracks: &[String]) -> AppResult<()> {
 /// Возвращает новую длительность встречи в секундах (округление вниз).
 pub fn apply_audio_edit_files(data_root: &Path, id: &str, cuts: &[Range]) -> AppResult<u64> {
     validate_id(id)?;
+    let lock = audio_lock(id);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     let merged = edit::merge_ranges(cuts);
     if merged.is_empty() {
         return Err(AppError::InvalidInput(
@@ -627,6 +642,8 @@ pub fn apply_audio_edit_files(data_root: &Path, id: &str, cuts: &[Range]) -> App
 /// Возвращает длительность оригинала в секундах.
 pub fn revert_audio_edit_files(data_root: &Path, id: &str) -> AppResult<u64> {
     validate_id(id)?;
+    let lock = audio_lock(id);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     let dir = meeting_dir(data_root, id);
     let mut restored = 0usize;
     let mut longest = 0u64;
