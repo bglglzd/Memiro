@@ -3,6 +3,11 @@
 All notable changes to Memiro AI. Versions follow [Semantic Versioning](https://semver.org/);
 installers for every version are on [GitHub Releases](https://github.com/bglglzd/Memiro/releases).
 
+## [0.16.1] — 2026-12-15
+
+### Changed
+- **New app icon** in the style of the new interface: a dark tile with the conversation waveform — your voice up in blue, the other side down in orange, as in the player. The same mark is on the taskbar and Dock, in the tray and menu bar, in the installer and inside the app (start screen, «О приложении»). Small sizes use a simpler, bolder waveform so it stays readable at 16–32 px.
+
 ## [0.16.0] — 2026-12-12
 
 ### Changed

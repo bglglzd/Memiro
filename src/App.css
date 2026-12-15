@@ -39,10 +39,6 @@
   --spk-4: #c41e5c;
   --spk-5: #0b7285;
 
-  /* Знак Memiro. */
-  --brand-a: #0071e3;
-  --brand-b: #14a3a8;
-
   --shadow-1: 0 1px 3px rgba(0, 0, 0, 0.12);
   --shadow-pop: 0 12px 40px rgba(0, 0, 0, 0.2), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
   --dim: rgba(0, 0, 0, 0.28);
@@ -79,9 +75,6 @@
   --spk-3: #d08cff;
   --spk-4: #ff7aa8;
   --spk-5: #5cc8d8;
-
-  --brand-a: #4da3ff;
-  --brand-b: #4fd0cf;
 
   --shadow-pop: 0 16px 48px rgba(0, 0, 0, 0.55), 0 0 0 0.5px rgba(255, 255, 255, 0.16);
   --dim: rgba(0, 0, 0, 0.5);
@@ -197,14 +190,6 @@ time {
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--fill-2) transparent;
-}
-
-/* Стопы градиента знака Memiro. */
-.am-a {
-  stop-color: var(--brand-a);
-}
-.am-b {
-  stop-color: var(--brand-b);
 }
 
 /* ---------- Каркас ---------- */
