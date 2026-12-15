@@ -3,76 +3,81 @@ import { useId } from "react";
 interface Props {
   /** Размер квадрата в px. */
   size?: number;
-  /**
-   * Цвет знака:
-   * - "brand" — фирменный градиент (по теме);
-   * - "current" — currentColor (для приглушённых/моно-вариантов).
-   */
-  tone?: "brand" | "current";
-  /** Сколько концентричных волн рисовать (1 для очень мелких размеров ≤24px). */
-  waves?: 1 | 2;
   className?: string;
 }
 
+/** Высоты столбиков вверх («Я») и вниз (собеседник) по позициям, доли от `h`. */
+interface Wave {
+  gap: number;
+  w: number;
+  h: number;
+  up: number[];
+  down: number[];
+}
+
+// Та же геометрия, что у иконки приложения (src-tauri/icons, public/memiro.svg):
+// полная волна — для крупного знака, упрощённая с толстыми столбиками — для мелкого.
+const FULL: Wave = { gap: 90, w: 50, h: 280, up: [0.36, 0.7, 1, 0.55, 0, 0, 0], down: [0, 0, 0, 0.45, 0.9, 0.62, 0.3] };
+const SMALL: Wave = { gap: 132, w: 88, h: 300, up: [0.5, 1, 0.55, 0, 0], down: [0, 0, 0.5, 1, 0.5] };
+const MID = 24;
+const UP = "#4da3ff";
+const DOWN = "#ffa64d";
+
+function bars(g: Wave) {
+  const x0 = 512 - ((g.up.length - 1) * g.gap + g.w) / 2;
+  return g.up.flatMap((u, i) => {
+    const x = x0 + i * g.gap;
+    const d = g.down[i];
+    const out = [];
+    if (u)
+      out.push(
+        <rect key={`u${i}`} x={x} y={512 - MID / 2 - u * g.h} width={g.w} height={u * g.h} rx={g.w / 2} fill={UP} />,
+      );
+    if (d)
+      out.push(<rect key={`d${i}`} x={x} y={512 + MID / 2} width={g.w} height={d * g.h} rx={g.w / 2} fill={DOWN} />);
+    return out;
+  });
+}
+
 /**
- * Знак Memiro — ушная раковина, ловящая входящий звук: дуга-чаша + концентричные
- * волны + точка-канал. Единственный фирменный вектор, рисуется кодом.
- * Градиент — через стопы с цветами темы (`--brand-a`/`--brand-b`), id уникален
- * на инстанс (useId), чтобы несколько знаков на странице не конфликтовали.
+ * Знак Memiro — иконка приложения «Разговор»: тёмная плитка, волна — вы вверх синим,
+ * собеседник вниз оранжевым, как в плеере. Совпадает с иконкой в системе.
+ * id градиента уникален на инстанс (useId), чтобы несколько знаков не конфликтовали.
  */
-export function MemiroMark({
-  size = 30,
-  tone = "brand",
-  waves = 2,
-  className,
-}: Props) {
+export function MemiroMark({ size = 30, className }: Props) {
   const gid = useId();
-  const paint = tone === "brand" ? `url(#${gid})` : "currentColor";
+  const small = size <= 40;
+  // Поле плитки в квадрате 1024 — как у PNG-иконок: 40 (крупные) и 32 (мелкие).
+  const m = small ? 32 : 40;
+  const s = 1024 - 2 * m;
+  const r = small ? 210 : 216;
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 64 64"
-      fill="none"
+      viewBox={`${m} ${m} ${s} ${s}`}
       className={className ? `memiro-mark ${className}` : "memiro-mark"}
       aria-hidden="true"
     >
-      {tone === "brand" && (
-        <defs>
-          <linearGradient
-            id={gid}
-            x1="14"
-            y1="14"
-            x2="48"
-            y2="50"
-            gradientUnits="userSpaceOnUse"
-          >
-            <stop className="am-a" />
-            <stop offset="1" className="am-b" />
-          </linearGradient>
-        </defs>
-      )}
-      <path
-        d="M43 17.5 C29 11.5 14 21 14 33 C14 45 29 54.5 43 48.5"
-        stroke={paint}
-        strokeWidth="4.3"
-        strokeLinecap="round"
+      <defs>
+        <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+          <stop stopColor="#2c2c2e" />
+          <stop offset="1" stopColor="#151517" />
+        </linearGradient>
+      </defs>
+      <rect x={m} y={m} width={s} height={s} rx={r} fill={`url(#${gid})`} />
+      <rect
+        x={m + 1}
+        y={m + 1}
+        width={s - 2}
+        height={s - 2}
+        rx={r - 1}
+        fill="none"
+        stroke="#fff"
+        strokeOpacity={0.1}
+        strokeWidth={2}
       />
-      <path
-        d="M39.5 24 C46.5 28 46.5 38 39.5 42"
-        stroke={paint}
-        strokeWidth="3.7"
-        strokeLinecap="round"
-      />
-      {waves === 2 && (
-        <path
-          d="M34.5 28.5 C39 31 39 35 34.5 37.5"
-          stroke={paint}
-          strokeWidth="3.7"
-          strokeLinecap="round"
-        />
-      )}
-      <circle cx="29" cy="33" r="2.2" fill={paint} />
+      {small ? bars(SMALL) : <g transform={`translate(512 512) scale(${944 / 824}) translate(-512 -512)`}>{bars(FULL)}</g>}
     </svg>
   );
 }
