@@ -225,11 +225,14 @@ pub fn resume_recording(
 /// моменты: без выравнивания каждая пауза сдвигала бы следующий сегмент одной
 /// дорожки относительно другой (и сдвиги копились бы). Короткую дорожку
 /// дополняем тишиной в конце; последний сегмент не трогаем — за ним ничего.
-/// Ошибка дополнения не мешает сохранению.
-fn pad_paused_segments(segments: &[(PathBuf, PathBuf)], on_warning: &mut impl FnMut(&AppError)) {
+/// Ошибка дополнения не мешает сохранению. `false` — выровнять не удалось
+/// (неполный файл, ошибка записи): метку выравнивания тогда убираем.
+fn pad_paused_segments(segments: &[(PathBuf, PathBuf)], on_warning: &mut impl FnMut(&AppError)) -> bool {
     let n = segments.len().saturating_sub(1);
+    let mut aligned = true;
     for (mic, system) in &segments[..n] {
         let (Some(fm), Some(fs)) = (complete_pcm_frames(mic), complete_pcm_frames(system)) else {
+            aligned = false;
             continue;
         };
         let (short, missing) = if fm < fs { (mic, fs - fm) } else { (system, fm - fs) };
@@ -244,8 +247,33 @@ fn pad_paused_segments(segments: &[(PathBuf, PathBuf)], on_warning: &mut impl Fn
             w.finalize()
         };
         if let Err(e) = pad() {
+            aligned = false;
             on_warning(&AppError::Audio(format!("segment padding: {e}")));
         }
+    }
+    aligned
+}
+
+/// Убирает метку выравнивания (только пустой файл — как её пишет запись).
+fn drop_aligned_mark(dir: &Path) {
+    let mark = dir.join(ALIGNED_MARK);
+    if std::fs::symlink_metadata(&mark).is_ok_and(|m| m.is_file() && m.len() == 0) {
+        let _ = std::fs::remove_file(mark);
+    }
+}
+
+/// Восстановление: части нескольких сегментов выравниваем попарно по номеру,
+/// как при обычной остановке. Пары не сходятся — метку убираем.
+fn align_recovered_parts(dir: &Path, mic: &[PathBuf], system: &[PathBuf]) {
+    if mic.len() <= 1 && system.len() <= 1 {
+        return;
+    }
+    let index = |p: &PathBuf, track| p.file_name().and_then(|n| n.to_str()).and_then(|n| parse_part_index(n, track));
+    let paired = mic.len() == system.len()
+        && mic.iter().zip(system).all(|(m, s)| index(m, "mic").is_some() && index(m, "mic") == index(s, "system"));
+    let segments: Vec<(PathBuf, PathBuf)> = mic.iter().cloned().zip(system.iter().cloned()).collect();
+    if !paired || !pad_paused_segments(&segments, &mut |e| eprintln!("recovery: {e}")) {
+        drop_aligned_mark(dir);
     }
 }
 
@@ -277,7 +305,9 @@ pub fn stop_recording_with_warning(
         segments.push(current);
     }
 
-    pad_paused_segments(&segments, &mut on_warning);
+    if !pad_paused_segments(&segments, &mut on_warning) {
+        drop_aligned_mark(&active.dir);
+    }
     let mic_final = active.dir.join("mic.wav");
     let system_final = active.dir.join("system.wav");
     let mic_parts: Vec<PathBuf> = segments.iter().map(|(m, _)| m.clone()).collect();
@@ -350,6 +380,7 @@ pub fn recover_orphan_recordings(
         }
         // Запись могла упасть после переименования одной/обеих дорожек, но до
         // вставки в БД. Не заменяем уже сохранённый звук пустым списком частей.
+        align_recovered_parts(&dir, &mic_parts, &system_parts);
         assemble_track(&mic_parts, &mic_final)?;
         assemble_track(&system_parts, &system_final)?;
 
@@ -1355,6 +1386,37 @@ mod tests {
         // Второй сегмент начинается в обеих дорожках в одном месте.
         assert_eq!(m.iter().position(|&v| v == 3), s.iter().position(|&v| v == 4));
         assert_eq!(m[16_000], 0);
+    }
+
+    #[test]
+    fn recovered_paused_segments_keep_tracks_aligned() {
+        let (dir, repo, _) = setup();
+        let spec = hound::WavSpec { channels: 1, sample_rate: 16_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        for (id, counterpart) in [("ok", true), ("odd", false)] {
+            let mdir = meeting_dir(dir.path(), id);
+            std::fs::create_dir_all(&mdir).unwrap();
+            std::fs::write(mdir.join(ALIGNED_MARK), b"").unwrap();
+            let write = |name: &str, n: usize, v: i16| {
+                let mut w = hound::WavWriter::create(mdir.join(name), spec).unwrap();
+                (0..n).for_each(|_| w.write_sample(v).unwrap());
+                w.finalize().unwrap();
+            };
+            write("mic.part0.wav", 16_000, 1);
+            write("system.part0.wav", 16_000 + 1_440, 2);
+            write("mic.part1.wav", 8_000, 3);
+            if counterpart {
+                write("system.part1.wav", 8_000, 4);
+            }
+        }
+        assert_eq!(recover_orphan_recordings(&repo, dir.path(), "2026-12-16T00:00:00Z".into()).unwrap(), 2);
+        let ok = meeting_dir(dir.path(), "ok");
+        let read = |name: &str| -> Vec<i16> { hound::WavReader::open(ok.join(name)).unwrap().into_samples().map(Result::unwrap).collect() };
+        let (m, s) = (read("mic.wav"), read("system.wav"));
+        assert_eq!(m.len(), s.len());
+        assert_eq!(m.iter().position(|&v| v == 3), Some(16_000 + 1_440));
+        assert!(ok.join(ALIGNED_MARK).exists());
+        // Пары частей не сходятся — сдвиг неизвестен, метки нет.
+        assert!(!meeting_dir(dir.path(), "odd").join(ALIGNED_MARK).exists());
     }
 
     #[test]

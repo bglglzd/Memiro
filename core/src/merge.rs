@@ -102,10 +102,11 @@ pub fn merge_meetings(repo: &Repo, data_root: &Path, ids: &[String], new_id: &st
             }
             wm.finalize().map_err(|e| AppError::Audio(e.to_string()))?;
             ws.finalize().map_err(|e| AppError::Audio(e.to_string()))?;
-            // Сдвиг старта дорожек у частей разный — метку ставим, только
-            // если выровнены все (иначе один сдвиг на всю сводную неверен).
+            // Без метки — только если все части старые: у них сдвиг старта
+            // один (~0.2 с). Смешанной сводной один сдвиг на всё не подходит —
+            // для неё, как до 0.16.2, копию раньше оригинала не ищем.
             let mark = crate::service::ALIGNED_MARK;
-            if parts.iter().all(|m| crate::service::meeting_dir(data_root, &m.id).join(mark).exists()) {
+            if parts.iter().any(|m| crate::service::meeting_dir(data_root, &m.id).join(mark).exists()) {
                 let _ = std::fs::write(dir.join(mark), b"");
             }
         } else {
@@ -231,15 +232,12 @@ mod tests {
         assert!((t.segments[1].start_secs - 3.2).abs() < 1e-6);
         // Исходные встречи на месте.
         assert_eq!(repo.list().unwrap().len(), 3);
-        // Метка выравнивания дорожек — только если она есть у всех частей.
+        // Метки нет, только если её нет ни у одной части (все старые).
         let mark = crate::service::ALIGNED_MARK;
         assert!(!d.join(mark).exists());
         std::fs::write(crate::service::meeting_dir(root.path(), "a").join(mark), b"").unwrap();
         merge_meetings(&repo, root.path(), &["a".into(), "b".into()], "ab2").unwrap();
-        assert!(!crate::service::meeting_dir(root.path(), "ab2").join(mark).exists());
-        std::fs::write(crate::service::meeting_dir(root.path(), "b").join(mark), b"").unwrap();
-        merge_meetings(&repo, root.path(), &["a".into(), "b".into()], "ab3").unwrap();
-        assert!(crate::service::meeting_dir(root.path(), "ab3").join(mark).exists());
+        assert!(crate::service::meeting_dir(root.path(), "ab2").join(mark).exists());
     }
 
     #[test]
