@@ -256,6 +256,9 @@ fn capture_loop(
     let blockalign = format.get_blockalign() as usize;
 
     let (mut client, mut capture, mut h_event) = open_stream(source, &format)?;
+    // Начало файла — момент `t0`: опоздание открытия потока (замер сразу
+    // после старта потока, до создания файла) — тишиной.
+    let lead = (t0.elapsed().as_secs_f64() * SAMPLE_RATE as f64) as u64;
 
     let spec = hound::WavSpec {
         channels: 1,
@@ -266,8 +269,6 @@ fn capture_loop(
     let mut writer =
         hound::WavWriter::create(&path, spec).map_err(|e| AppError::Audio(e.to_string()))?;
 
-    // Начало файла — момент `t0`: опоздание открытия потока — тишиной.
-    let lead = (t0.elapsed().as_secs_f64() * SAMPLE_RATE as f64) as u64;
     for _ in 0..lead {
         writer
             .write_sample(0i16)

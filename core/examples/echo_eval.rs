@@ -128,13 +128,16 @@ fn main() {
     println!("   БЫЛО  «Я»: {}", text(&asr, &mic));
     let leak = uxo_core::echo::speaker_leak(&mic, &system);
     let mic_clean = match leak {
-        Some(p) => {
-            println!("   собеседник в микрофоне: {:.2} с (корр. {:.2}) → подавление", p.lag_secs, p.corr);
+        uxo_core::echo::Leak::Found { path: p, back } => {
+            println!("   собеседник в микрофоне: {:.2} с (корр. {:.2}, обратно {back:.2}) → подавление", p.lag_secs, p.corr);
             uxo_core::echo::suppress(&mic, &system, &p)
         }
-        None => mic.clone(),
+        other => {
+            println!("   собеседник в микрофоне: {other:?}");
+            mic.clone()
+        }
     };
-    let (m, s, dm, ds) = uxo_core::transcript::drop_cross_echo(segs(&asr, &mic_clean), segs(&asr, &system), leak.is_some());
+    let (m, s, dm, ds) = uxo_core::transcript::drop_cross_echo(segs(&asr, &mic_clean), segs(&asr, &system), leak.hint());
     let (n, t) = voiced(&d, &system, s);
     println!("   СТАЛО звонок: {n} гол. | {t}   (убрано эхо: из «Я» {dm}, из звонка {ds})");
     println!("   СТАЛО «Я»: {}", m.iter().map(|s| s.text.trim()).collect::<Vec<_>>().join(" "));

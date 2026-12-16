@@ -717,7 +717,7 @@ pub async fn transcribe(
             let system_path = normalize_track(&state.data_root, &id, "system.wav")?;
             // Звонок на колонках: голос собеседника попал в микрофон — гасим
             // его копию, иначе «Я» говорит его словами.
-            let (mic_path, mic_has_call) = remove_speaker_leak(&state.data_root, &id, &mic_path, &system_path);
+            let (mic_path, echo_hint) = remove_speaker_leak(&state.data_root, &id, &mic_path, &system_path);
 
             // Собеседников может быть несколько (групповой звонок): системную
             // дорожку делим по голосам — автоматически, если число не задано.
@@ -754,7 +754,7 @@ pub async fn transcribe(
                     system_segs.len()
                 ),
             );
-            let (mic_segs, system_segs) = drop_echo_phrases(&state.data_root, mic_segs, system_segs, mic_has_call);
+            let (mic_segs, system_segs) = drop_echo_phrases(&state.data_root, mic_segs, system_segs, echo_hint);
 
             #[cfg(feature = "diarize")]
             {
@@ -1606,40 +1606,44 @@ fn load_engine(
 }
 
 /// Микрофон без голоса собеседника из колонок (`mic_echo.wav`), если он там
-/// есть (и `true` — собеседник был в микрофоне); иначе — прежний файл.
+/// есть; иначе — прежний файл. Плюс подсказка для сверки реплик.
 /// Ошибка подавления не мешает расшифровке.
 #[cfg_attr(not(any(feature = "whisper", feature = "parakeet")), allow(dead_code))]
-fn remove_speaker_leak(data_root: &Path, id: &str, mic: &Path, system: &Path) -> (PathBuf, bool) {
+fn remove_speaker_leak(data_root: &Path, id: &str, mic: &Path, system: &Path) -> (PathBuf, uxo_core::transcript::EchoHint) {
+    use uxo_core::echo::Leak;
     let dst = service::meeting_dir(data_root, id).join("mic_echo.wav");
     match uxo_core::echo::clean_mic_file(mic, system, &dst) {
-        Ok(Some(p)) => {
-            flog(data_root, &format!("echo: speaker leak in mic (lag {:.2}s, corr {:.2}) suppressed", p.lag_secs, p.corr));
-            (dst, true)
+        Ok(leak @ Leak::Found { path: p, back }) => {
+            flog(data_root, &format!("echo: speaker leak in mic (lag {:.2}s, corr {:.2}, back {back:.2}) suppressed", p.lag_secs, p.corr));
+            (dst, leak.hint())
         }
-        Ok(None) => {
+        Ok(leak) => {
+            if let Leak::Unclear { path: p, back } = leak {
+                flog(data_root, &format!("echo: tracks copy each other (lag {:.2}s, corr {:.2}, back {back:.2}), direction unclear — kept", p.lag_secs, p.corr));
+            }
             let _ = std::fs::remove_file(&dst);
-            (mic.to_path_buf(), false)
+            (mic.to_path_buf(), leak.hint())
         }
         Err(e) => {
             flog(data_root, &format!("echo: leak check failed: {e}"));
-            (mic.to_path_buf(), false)
+            (mic.to_path_buf(), uxo_core::transcript::EchoHint::None)
         }
     }
 }
 
 /// Эхо-повторы реплик: ваш голос, вернувшийся в звук звонка, и собеседник в
-/// микрофоне; затем повторы внутри каждой дорожки. `mic_has_call` — звук
-/// нашёл собеседника в микрофоне (см. `transcript::drop_cross_echo`).
+/// микрофоне; затем повторы внутри каждой дорожки. `hint` — что нашёл звук
+/// (см. `transcript::drop_cross_echo`).
 #[cfg_attr(not(any(feature = "whisper", feature = "parakeet")), allow(dead_code))]
 fn drop_echo_phrases(
     data_root: &Path,
     mic: Vec<uxo_core::transcript::Segment>,
     system: Vec<uxo_core::transcript::Segment>,
-    mic_has_call: bool,
+    hint: uxo_core::transcript::EchoHint,
 ) -> (Vec<uxo_core::transcript::Segment>, Vec<uxo_core::transcript::Segment>) {
     let mic = drop_self_echo_logged(data_root, "mic", mic);
     let system = drop_self_echo_logged(data_root, "system", system);
-    let (mic, system, dm, ds) = uxo_core::transcript::drop_cross_echo(mic, system, mic_has_call);
+    let (mic, system, dm, ds) = uxo_core::transcript::drop_cross_echo(mic, system, hint);
     if dm + ds > 0 {
         flog(data_root, &format!("echo: dropped {ds} echo phrase(s) from call audio, {dm} from mic"));
     }
