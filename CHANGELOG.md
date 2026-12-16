@@ -6,7 +6,7 @@ installers for every version are on [GitHub Releases](https://github.com/bglglzd
 ## [0.16.2] — 2026-12-16
 
 ### Fixed
-- **The other side's voice no longer disappears from a call recorded on speakers.** When your speakers were loud enough for the microphone to pick up the other side, Memiro could take the other side's phrases for an echo and drop them — the transcript then had only your voice, and the meeting was treated as an in-person one. Your track and the computer-sound track now start at exactly the same moment, and the echo filter never removes the clear original from the call track. Calls recorded before the update are fixed too: transcribe the meeting again (⋯ → «Расшифровать заново»).
+- **The other side's voice no longer disappears from a call recorded on speakers.** When your speakers were loud enough for the microphone to pick up the other side, Memiro could take the other side's phrases for an echo and drop them — the transcript then had only your voice, and the meeting was treated as an in-person one. Your track and the computer-sound track now start at exactly the same moment (and stay together after a pause), and the echo filter never removes the clear original from the call track. Calls recorded before the update are fixed too: transcribe the meeting again (⋯ → «Расшифровать заново»).
 
 ## [0.16.1] — 2026-12-15
 

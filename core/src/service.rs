@@ -221,6 +221,34 @@ pub fn resume_recording(
     Ok(active)
 }
 
+/// Сегменты пары начинаются вместе, но потоки останавливаются в разные
+/// моменты: без выравнивания каждая пауза сдвигала бы следующий сегмент одной
+/// дорожки относительно другой (и сдвиги копились бы). Короткую дорожку
+/// дополняем тишиной в конце; последний сегмент не трогаем — за ним ничего.
+/// Ошибка дополнения не мешает сохранению.
+fn pad_paused_segments(segments: &[(PathBuf, PathBuf)], on_warning: &mut impl FnMut(&AppError)) {
+    let n = segments.len().saturating_sub(1);
+    for (mic, system) in &segments[..n] {
+        let (Some(fm), Some(fs)) = (complete_pcm_frames(mic), complete_pcm_frames(system)) else {
+            continue;
+        };
+        let (short, missing) = if fm < fs { (mic, fs - fm) } else { (system, fm - fs) };
+        if missing == 0 {
+            continue;
+        }
+        let pad = || -> Result<(), hound::Error> {
+            let mut w = hound::WavWriter::append(short)?;
+            for _ in 0..missing {
+                w.write_sample(0i16)?;
+            }
+            w.finalize()
+        };
+        if let Err(e) = pad() {
+            on_warning(&AppError::Audio(format!("segment padding: {e}")));
+        }
+    }
+}
+
 /// Останавливает запись, склеивает все сегменты в единые `mic.wav`/`system.wav`,
 /// удаляет временные части, измеряет длительность и сохраняет встречу в БД.
 pub fn stop_recording(
@@ -249,6 +277,7 @@ pub fn stop_recording_with_warning(
         segments.push(current);
     }
 
+    pad_paused_segments(&segments, &mut on_warning);
     let mic_final = active.dir.join("mic.wav");
     let system_final = active.dir.join("system.wav");
     let mic_parts: Vec<PathBuf> = segments.iter().map(|(m, _)| m.clone()).collect();
@@ -1294,6 +1323,38 @@ mod tests {
         assert_eq!(m.duration_secs, 2);
         assert_eq!(m.status, "recorded");
         assert_eq!(repo.get("m1").unwrap(), m);
+    }
+
+    #[test]
+    fn paused_segments_keep_tracks_aligned() {
+        let (dir, repo, _) = setup();
+        let mdir = meeting_dir(dir.path(), "p");
+        std::fs::create_dir_all(&mdir).unwrap();
+        let spec = hound::WavSpec { channels: 1, sample_rate: 16_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        let write = |name: &str, n: usize, v: i16| {
+            let mut w = hound::WavWriter::create(mdir.join(name), spec).unwrap();
+            (0..n).for_each(|_| w.write_sample(v).unwrap());
+            w.finalize().unwrap();
+        };
+        // Микрофон остановился на 90 мс раньше звука компьютера.
+        write("mic.part0.wav", 16_000, 1);
+        write("system.part0.wav", 16_000 + 1_440, 2);
+        write("mic.part1.wav", 8_000, 3);
+        write("system.part1.wav", 8_000, 4);
+        let active = ActiveRecording {
+            id: "p".into(),
+            dir: mdir.clone(),
+            segments: (0..2).map(|i| segment_paths(&mdir, i)).collect(),
+            current: None,
+        };
+        let rec = MockRecorder::new(2);
+        stop_recording(&rec, &repo, &active, "2026-12-16T00:00:00Z".into()).unwrap();
+        let read = |name: &str| -> Vec<i16> { hound::WavReader::open(mdir.join(name)).unwrap().into_samples().map(Result::unwrap).collect() };
+        let (m, s) = (read("mic.wav"), read("system.wav"));
+        assert_eq!(m.len(), s.len());
+        // Второй сегмент начинается в обеих дорожках в одном месте.
+        assert_eq!(m.iter().position(|&v| v == 3), s.iter().position(|&v| v == 4));
+        assert_eq!(m[16_000], 0);
     }
 
     #[test]
