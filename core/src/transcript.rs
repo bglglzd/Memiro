@@ -167,20 +167,41 @@ fn is_copy(a: &Segment, b: &Segment, min_share: f32) -> bool {
 /// - реплика микрофона, повторяющая реплику звонка почти одновременно, —
 ///   собеседник из колонок попал в микрофон: убирается из микрофона.
 ///
+/// `mic_has_call` — звук уже нашёл собеседника из колонок в микрофоне
+/// (`echo::clean_mic_file`): тогда копия — всегда реплика микрофона, а реплика
+/// звонка — оригинал, сколько бы ни показывало время начала (длинные реплики
+/// Whisper начинаются с ваших слов, а дорожки старых записей сдвинуты).
+/// Реплика, в которой заметно больше слов, чем в её копии, не убирается: в
+/// ней есть и другая речь — лучше повтор, чем потерянные слова. Без подсказки
+/// звука пара реплик сильно разной длины (одна — смесь голосов) остаётся как
+/// есть: по времени начала тут не понять, где оригинал.
+///
 /// Возвращает очищенные дорожки и сколько реплик убрано из каждой.
-pub fn drop_cross_echo(mic: Vec<Segment>, system: Vec<Segment>) -> (Vec<Segment>, Vec<Segment>, usize, usize) {
+pub fn drop_cross_echo(mic: Vec<Segment>, system: Vec<Segment>, mic_has_call: bool) -> (Vec<Segment>, Vec<Segment>, usize, usize) {
     let mut drop_mic = vec![false; mic.len()];
     let mut drop_sys = vec![false; system.len()];
+    // Копию можно убрать, только если в ней нет лишних слов против оригинала.
+    let only_copy = |copy: &Segment, orig: &Segment| words_of(&copy.text).len() * 5 <= words_of(&orig.text).len() * 6;
+    let similar = |a: &Segment, b: &Segment| {
+        let (x, y) = (words_of(&a.text).len(), words_of(&b.text).len());
+        x.max(y) * 2 <= x.min(y) * 3
+    };
     for (j, s) in system.iter().enumerate() {
         for (i, m) in mic.iter().enumerate() {
             let dt = s.start_secs - m.start_secs;
             if !(-2.5..=2.5).contains(&dt) || !is_copy(m, s, 0.6) {
                 continue;
             }
-            if dt >= 0.15 {
-                drop_sys[j] = true; // ваш голос вернулся из звонка
+            if mic_has_call {
+                drop_mic[i] |= only_copy(m, s);
+            } else if !similar(m, s) {
+                continue;
+            } else if dt >= 0.15 {
+                // ваш голос вернулся из звонка
+                drop_sys[j] |= only_copy(s, m);
             } else {
-                drop_mic[i] = true; // собеседник из колонок в микрофоне
+                // собеседник из колонок в микрофоне
+                drop_mic[i] |= only_copy(m, s);
             }
         }
     }
@@ -504,12 +525,41 @@ mod tests {
             seg(5.6, "давайте перенесём встречу на пятницу"),
             seg(10.0, "Хорошо, в пятницу в десять утра."),
         ];
-        let (m, s, dm, ds) = drop_cross_echo(mic, system);
+        let (m, s, dm, ds) = drop_cross_echo(mic, system, false);
         let mt: Vec<&str> = m.iter().map(|x| x.text.as_str()).collect();
         let st: Vec<&str> = s.iter().map(|x| x.text.as_str()).collect();
         assert_eq!(mt, ["Алло", "Давайте перенесём встречу на пятницу"]);
         assert_eq!(st, ["Алло", "Хорошо, в пятницу в десять утра."]);
         assert_eq!((dm, ds), (1, 1));
+    }
+
+    /// Запись с ноутбука на колонках (16.12): Whisper дал одну длинную реплику
+    /// микрофона — ваши слова и слова собеседника из колонок, а дорожка звонка
+    /// начинается позже. Реплику собеседника убирать нельзя.
+    #[test]
+    fn keeps_call_phrase_when_mic_phrase_mixes_both_voices() {
+        let seg = |a: f64, b: f64, t: &str| Segment { start_secs: a, end_secs: b, text: t.into() };
+        let mic = || vec![seg(0.0, 22.0, "Давай. Ну вот, например, мы там поговорим, проверка, как быстро распознаёт новая версия. Думаю, что да. Если накладывается вообще спокойно. Давай.")];
+        let system = || vec![seg(1.5, 9.0, "Ну вот, например, мы там поговорим, проверка, как быстро распознаёт новая версия.")];
+        for hint in [false, true] {
+            let (m, s, dm, ds) = drop_cross_echo(mic(), system(), hint);
+            assert_eq!((m.len(), s.len(), dm, ds), (1, 1, 0, 0), "hint={hint}");
+        }
+        // Звук нашёл утечку: копия в микрофоне без своих слов уходит, даже
+        // если по времени она начинается раньше звонка.
+        let (m, s, dm, ds) = drop_cross_echo(
+            vec![seg(1.3, 9.0, "ну вот например мы там поговорим проверка")],
+            vec![seg(1.5, 9.0, "Ну вот, например, мы там поговорим, проверка.")],
+            true,
+        );
+        assert_eq!((m.len(), s.len(), dm, ds), (0, 1, 1, 0));
+        // Без подсказки — как раньше: реплика звонка позже на 0.2 с — ваш голос.
+        let (_, s, _, ds) = drop_cross_echo(
+            vec![seg(1.3, 9.0, "ну вот например мы там поговорим проверка")],
+            vec![seg(1.5, 9.0, "Ну вот, например, мы там поговорим, проверка.")],
+            false,
+        );
+        assert_eq!((s.len(), ds), (0, 1));
     }
 
     #[test]

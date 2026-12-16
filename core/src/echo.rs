@@ -142,8 +142,39 @@ fn best_lag(target: &[f32], reference: &[f32], min_lag: f32, max_lag: f32) -> Op
 }
 
 /// Есть ли в `target` копия `reference` с задержкой `min_lag..max_lag` с.
+/// `min_lag` может быть отрицательным: копия в файле раньше опоры (дорожки
+/// начаты не одновременно) — тогда и `lag_secs` отрицательный.
 pub fn detect(target: &[f32], reference: &[f32], min_lag: f32, max_lag: f32) -> Option<EchoPath> {
-    best_lag(target, reference, min_lag, max_lag)
+    if min_lag >= 0.0 {
+        return best_lag(target, reference, min_lag, max_lag);
+    }
+    // Задерживаем цель на целое число кадров огибающей — поиск снова от нуля.
+    let lead = ((-min_lag * SR) as usize).div_ceil(ENV) * ENV;
+    let lead_secs = lead as f32 / SR;
+    let mut late = vec![0.0f32; lead];
+    late.extend_from_slice(target);
+    best_lag(&late, reference, lead_secs + min_lag, lead_secs + max_lag).map(|p| EchoPath { lag_secs: p.lag_secs - lead_secs, ..p })
+}
+
+/// Записи до 0.16.2: «звук компьютера» начинал писаться раньше микрофона
+/// (микрофон дольше включается), и копия из колонок оказывалась в `mic.wav`
+/// раньше оригинала — на столько её и ищем.
+const MAX_LEAD: f32 = 0.5;
+
+/// Собеседник из колонок в микрофоне. Копия раньше оригинала (сдвиг старта
+/// дорожек) неотличима по задержке от обратного случая — ваш голос вернулся
+/// в звонок; такой путь берём, только если обратная проверка (копия вашего
+/// голоса в звонке) слабее.
+pub fn speaker_leak(mic: &[f32], system: &[f32]) -> Option<EchoPath> {
+    let p = detect(mic, system, -MAX_LEAD, 0.3)?;
+    if p.lag_secs >= 0.0 {
+        return Some(p);
+    }
+    let back = detect(system, mic, 0.0, -p.lag_secs + 0.1).filter(|b| (b.lag_secs + p.lag_secs).abs() <= 0.06);
+    match back {
+        Some(b) if b.corr >= p.corr => None,
+        _ => Some(p),
+    }
 }
 
 fn hann(n: usize) -> Vec<f64> {
@@ -171,9 +202,12 @@ fn mags(spec: &[(Vec<f64>, Vec<f64>)]) -> Vec<Vec<f32>> {
     spec.iter().map(|(re, im)| (0..bins).map(|k| (re[k] * re[k] + im[k] * im[k]).sqrt() as f32).collect()).collect()
 }
 
-/// Сдвиг сигнала на `lag` отсчётов вправо (копия, пришедшая позже).
-fn shifted(x: &[f32], start: usize, len: usize, lag: usize) -> Vec<f32> {
-    (start..start + len).map(|i| if i >= lag { x.get(i - lag).copied().unwrap_or(0.0) } else { 0.0 }).collect()
+/// Сдвиг сигнала на `lag` отсчётов вправо (копия, пришедшая позже;
+/// отрицательный — влево).
+fn shifted(x: &[f32], start: usize, len: usize, lag: isize) -> Vec<f32> {
+    (start..start + len)
+        .map(|i| usize::try_from(i as isize - lag).ok().and_then(|j| x.get(j).copied()).unwrap_or(0.0))
+        .collect()
 }
 
 /// Размытие опоры по времени (±3 кадра ≈ ±24 мс): задержка в звонке «гуляет».
@@ -284,8 +318,8 @@ fn suppress_block(target: &[f32], r: &[f32], r0: &[f32]) -> Vec<f32> {
 /// разговора); длина и уровень сигнала сохраняются.
 pub fn suppress(target: &[f32], reference: &[f32], path: &EchoPath) -> Vec<f32> {
     let n = target.len();
-    let lag = (path.lag_secs * SR).round() as usize;
-    let lag0 = lag + (0.4 * SR) as usize;
+    let lag = (path.lag_secs * SR).round() as isize;
+    let lag0 = lag + (0.4 * SR) as isize;
     let block = (30.0 * SR) as usize;
     let fade = (0.5 * SR) as usize;
     let mut out = vec![0.0f32; n];
@@ -312,12 +346,13 @@ pub fn suppress(target: &[f32], reference: &[f32], path: &EchoPath) -> Vec<f32> 
 }
 
 /// Микрофон без собеседника из колонок: если в `mic` есть копия `system`
-/// (задержка до 0.3 с — звук идёт по комнате), пишет подавленный вариант в
-/// `dst` и возвращает найденный путь; иначе `None` и файл не создаётся.
+/// (задержка до 0.3 с — звук идёт по комнате; в старых записях — и раньше
+/// оригинала, см. `MAX_LEAD`), пишет подавленный вариант в `dst` и
+/// возвращает найденный путь; иначе `None` и файл не создаётся.
 pub fn clean_mic_file(mic: &std::path::Path, system: &std::path::Path, dst: &std::path::Path) -> crate::error::AppResult<Option<EchoPath>> {
     let m = crate::enhance::read_wav_f32(mic)?;
     let s = crate::enhance::read_wav_f32(system)?;
-    let Some(path) = detect(&m, &s, 0.0, 0.3) else {
+    let Some(path) = speaker_leak(&m, &s) else {
         return Ok(None);
     };
     let clean = suppress(&m, &s, &path);
@@ -404,5 +439,45 @@ mod tests {
         assert!(err_after < 0.5 * err_before, "before {err_before} after {err_after}");
         // Свой голос не выброшен: энергия сохранилась хотя бы наполовину.
         assert!(energy(&clean) > 0.5 * energy(&me));
+    }
+
+    /// Копия раньше оригинала (`x` сдвинут влево на `secs`).
+    fn early(x: &[f32], secs: f32, gain: f32) -> Vec<f32> {
+        let d = (secs * SR) as usize;
+        (0..x.len()).map(|i| x.get(i + d).map_or(0.0, |v| v * gain)).collect()
+    }
+
+    /// Запись до 0.16.2 (ноутбук Андрея, 16.12): «звук компьютера» начат на
+    /// ~0.2 с раньше микрофона — собеседник из колонок в `mic.wav` раньше,
+    /// чем в `system.wav`. Утечку всё равно находим и гасим.
+    #[test]
+    fn finds_leak_that_comes_before_the_call_track() {
+        let me = speech(30.0, 3);
+        let them = speech(30.0, 4);
+        let leak = early(&them, 0.2, 0.4);
+        let mic: Vec<f32> = me.iter().zip(&leak).map(|(a, b)| a + b).collect();
+        assert!(detect(&mic, &them, 0.0, 0.3).is_none());
+        let p = speaker_leak(&mic, &them).expect("leak");
+        assert!((p.lag_secs + 0.2).abs() <= 0.021, "{p:?}");
+        let clean = suppress(&mic, &them, &p);
+        let err_after: f32 = clean.iter().zip(&me).map(|(c, m)| (c - m).powi(2)).sum();
+        assert!(err_after < 0.5 * energy(&leak), "before {} after {err_after}", energy(&leak));
+        assert!(energy(&clean) > 0.5 * energy(&me));
+        // Обычная утечка (копия позже) — как раньше.
+        let mic: Vec<f32> = me.iter().zip(delayed(&them, 0.05, 0.3)).map(|(a, b)| a + b).collect();
+        assert!(speaker_leak(&mic, &them).is_some_and(|p| p.lag_secs > 0.0));
+    }
+
+    /// Обратный случай с той же картиной задержек: микрофон чистый, а ваш
+    /// голос вернулся в звонок через 0.25 с. Это не утечка — гасить в
+    /// микрофоне нельзя (там ваш голос).
+    #[test]
+    fn own_voice_back_in_call_is_not_a_speaker_leak() {
+        for gain in [0.2, 0.5, 1.0] {
+            let me = speech(30.0, 5);
+            let them = speech(30.0, 6);
+            let system: Vec<f32> = them.iter().zip(delayed(&me, 0.25, gain)).map(|(a, b)| a + b).collect();
+            assert_eq!(speaker_leak(&me, &system), None, "gain {gain}");
+        }
     }
 }
