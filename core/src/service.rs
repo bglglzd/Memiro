@@ -97,7 +97,8 @@ fn only_empty_wavs(dir: &Path) -> bool {
     };
     entries.all(|entry| {
         entry.ok().is_some_and(|entry| {
-            entry.file_type().is_ok_and(|kind| kind.is_file())
+            entry.file_name() == ALIGNED_MARK
+                || entry.file_type().is_ok_and(|kind| kind.is_file())
                 && entry.path().extension().is_some_and(|ext| ext == "wav")
                 && complete_pcm_frames(&entry.path()) == Some(0)
                 && entry.metadata().is_ok_and(|metadata| metadata.len() <= 44)
@@ -149,6 +150,11 @@ fn validate_id(id: &str) -> AppResult<()> {
     Ok(())
 }
 
+/// Метка в папке встречи: дорожки записаны с общим нулевым моментом (с
+/// 0.16.2). У более ранних записей системный звук мог начаться раньше
+/// микрофона — для них `echo::speaker_leak` ищет и копию раньше оригинала.
+pub const ALIGNED_MARK: &str = "tracks.aligned";
+
 pub fn meeting_dir(data_root: &Path, id: &str) -> PathBuf {
     data_root.join("meetings").join(id)
 }
@@ -162,6 +168,8 @@ pub fn start_recording(
     validate_id(&id)?;
     let dir = meeting_dir(data_root, &id);
     std::fs::create_dir_all(&dir)?;
+    // Без метки — прежняя проверка (не страшно), поэтому ошибку не поднимаем.
+    let _ = std::fs::write(dir.join(ALIGNED_MARK), b"");
     let (mic_path, system_path) = segment_paths(&dir, 0);
     recorder.start(&mic_path, &system_path)?;
     Ok(ActiveRecording {
@@ -1018,6 +1026,7 @@ mod tests {
         let rec = StopErrorRecorder(MockRecorder::new(2));
         let mut warnings = Vec::new();
         let active = start_recording(&rec, dir.path(), "stop-error".into()).unwrap();
+        assert!(active.dir.join(ALIGNED_MARK).exists());
         let paused = pause_recording_with_warning(&rec, active, |e| warnings.push(e.to_string())).unwrap();
         assert!(paused.current.is_none());
         assert!(!rec.is_recording());
@@ -1282,6 +1291,18 @@ mod tests {
         assert_eq!(m.duration_secs, 2);
         assert_eq!(m.status, "recorded");
         assert_eq!(repo.get("m1").unwrap(), m);
+    }
+
+    #[test]
+    fn recovery_removes_empty_folder_with_aligned_mark() {
+        let (dir, repo, _) = setup();
+        let mdir = meeting_dir(dir.path(), "empty");
+        std::fs::create_dir_all(&mdir).unwrap();
+        std::fs::write(mdir.join(ALIGNED_MARK), b"").unwrap();
+        let spec = hound::WavSpec { channels: 1, sample_rate: 16_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        hound::WavWriter::create(mdir.join("mic.part0.wav"), spec).unwrap().finalize().unwrap();
+        assert_eq!(recover_orphan_recordings(&repo, dir.path(), "2026-12-16T00:00:00Z".into()).unwrap(), 0);
+        assert!(!mdir.exists());
     }
 
     #[test]

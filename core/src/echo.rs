@@ -213,9 +213,17 @@ impl Leak {
 /// в звонок; такой путь — утечка, только если обратная проверка (ваш голос
 /// в звонке с той же задержкой) заметно слабее. Пока вы говорите, обратная
 /// проверка слабая: вашей речи в звонке нет.
-pub fn speaker_leak(mic: &[f32], system: &[f32]) -> Leak {
+///
+/// `aligned` — дорожки начаты одновременно (записи с 0.16.2,
+/// `service::ALIGNED_MARK`): копия раньше оригинала там бывает только у
+/// вашего голоса, вернувшегося в звонок, и её не ищем — иначе эхо, которое
+/// у собеседника гасится не сразу (вначале есть, потом нет), выглядит как
+/// утечка и гасит ваш голос. Догадка по обратной проверке — только для
+/// старых записей со сдвигом старта.
+pub fn speaker_leak(mic: &[f32], system: &[f32], aligned: bool) -> Leak {
     let (em, es) = (envelope(mic), envelope(system));
-    let Some(path) = detect_env(em.clone(), &es, -MAX_LEAD, 0.3) else {
+    let min_lag = if aligned { 0.0 } else { -MAX_LEAD };
+    let Some(path) = detect_env(em.clone(), &es, min_lag, 0.3) else {
         return Leak::None;
     };
     if path.lag_secs >= 0.0 {
@@ -406,10 +414,10 @@ pub fn suppress(target: &[f32], reference: &[f32], path: &EchoPath) -> Vec<f32> 
 /// (задержка до 0.3 с — звук идёт по комнате; в старых записях — и раньше
 /// оригинала, см. `MAX_LEAD`), пишет подавленный вариант в `dst` и
 /// возвращает итог проверки; файл пишется только при `Leak::Found`.
-pub fn clean_mic_file(mic: &std::path::Path, system: &std::path::Path, dst: &std::path::Path) -> crate::error::AppResult<Leak> {
+pub fn clean_mic_file(mic: &std::path::Path, system: &std::path::Path, dst: &std::path::Path, aligned: bool) -> crate::error::AppResult<Leak> {
     let m = crate::enhance::read_wav_f32(mic)?;
     let s = crate::enhance::read_wav_f32(system)?;
-    let leak = speaker_leak(&m, &s);
+    let leak = speaker_leak(&m, &s, aligned);
     let Leak::Found { path, .. } = leak else {
         return Ok(leak);
     };
@@ -515,7 +523,7 @@ mod tests {
         let leak = early(&them, 0.2, 0.4);
         let mic: Vec<f32> = me.iter().zip(&leak).map(|(a, b)| a + b).collect();
         assert!(detect(&mic, &them, 0.0, 0.3).is_none());
-        let Leak::Found { path: p, .. } = speaker_leak(&mic, &them) else { panic!("{:?}", speaker_leak(&mic, &them)) };
+        let Leak::Found { path: p, .. } = speaker_leak(&mic, &them, false) else { panic!("{:?}", speaker_leak(&mic, &them, false)) };
         assert!((p.lag_secs + 0.2).abs() <= 0.021, "{p:?}");
         let clean = suppress(&mic, &them, &p);
         let err_after: f32 = clean.iter().zip(&me).map(|(c, m)| (c - m).powi(2)).sum();
@@ -523,7 +531,9 @@ mod tests {
         assert!(energy(&clean) > 0.5 * energy(&me));
         // Обычная утечка (копия позже) — как раньше.
         let mic: Vec<f32> = me.iter().zip(delayed(&them, 0.05, 0.3)).map(|(a, b)| a + b).collect();
-        assert!(matches!(speaker_leak(&mic, &them), Leak::Found { path, .. } if path.lag_secs > 0.0));
+        for aligned in [false, true] {
+            assert!(matches!(speaker_leak(&mic, &them, aligned), Leak::Found { path, .. } if path.lag_secs > 0.0));
+        }
     }
 
     /// Обратный случай с той же картиной задержек: микрофон чистый, а ваш
@@ -535,8 +545,10 @@ mod tests {
             let me = speech(30.0, 5);
             let them = speech(30.0, 6);
             let system: Vec<f32> = them.iter().zip(delayed(&me, 0.25, gain)).map(|(a, b)| a + b).collect();
-            let leak = speaker_leak(&me, &system);
-            assert!(!matches!(leak, Leak::Found { .. }), "gain {gain}: {leak:?}");
+            for aligned in [false, true] {
+                let leak = speaker_leak(&me, &system, aligned);
+                assert!(!matches!(leak, Leak::Found { .. }), "gain {gain}: {leak:?}");
+            }
         }
     }
 
@@ -547,7 +559,19 @@ mod tests {
     fn single_talker_copy_is_unclear() {
         let them = speech(30.0, 7);
         let mic: Vec<f32> = early(&them, 0.2, 0.4).iter().zip(speech(30.0, 9)).map(|(a, n)| a + 0.01 * n).collect();
-        let leak = speaker_leak(&mic, &them);
+        let leak = speaker_leak(&mic, &them, false);
         assert!(matches!(leak, Leak::Unclear { .. }), "{leak:?}");
+    }
+
+    /// Ваш голос вернулся в звонок, но у собеседника эхоподавление сработало
+    /// не сразу: эхо только в первой половине, потом тишина. Прямая проверка
+    /// сильна, обратная размыта — в выровненной записи это не утечка.
+    #[test]
+    fn partly_cancelled_return_echo_in_aligned_recording_is_not_a_leak() {
+        let me = speech(30.0, 11);
+        let half = me.len() / 2;
+        let system: Vec<f32> = delayed(&me, 0.3, 0.6).iter().enumerate().map(|(i, v)| if i < half { *v } else { 0.0 }).collect();
+        let leak = speaker_leak(&me, &system, true);
+        assert!(!matches!(leak, Leak::Found { .. }), "{leak:?}");
     }
 }

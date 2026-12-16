@@ -126,7 +126,7 @@ fn main() {
     let (n, t) = voiced(&d, &system, segs(&asr, &system));
     println!("   БЫЛО  звонок: {n} гол. | {t}");
     println!("   БЫЛО  «Я»: {}", text(&asr, &mic));
-    let leak = uxo_core::echo::speaker_leak(&mic, &system);
+    let leak = uxo_core::echo::speaker_leak(&mic, &system, true);
     let mic_clean = match leak {
         uxo_core::echo::Leak::Found { path: p, back } => {
             println!("   собеседник в микрофоне: {:.2} с (корр. {:.2}, обратно {back:.2}) → подавление", p.lag_secs, p.corr);

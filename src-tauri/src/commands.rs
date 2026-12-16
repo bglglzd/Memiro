@@ -1611,8 +1611,10 @@ fn load_engine(
 #[cfg_attr(not(any(feature = "whisper", feature = "parakeet")), allow(dead_code))]
 fn remove_speaker_leak(data_root: &Path, id: &str, mic: &Path, system: &Path) -> (PathBuf, uxo_core::transcript::EchoHint) {
     use uxo_core::echo::Leak;
-    let dst = service::meeting_dir(data_root, id).join("mic_echo.wav");
-    match uxo_core::echo::clean_mic_file(mic, system, &dst) {
+    let dir = service::meeting_dir(data_root, id);
+    let dst = dir.join("mic_echo.wav");
+    let aligned = dir.join(service::ALIGNED_MARK).exists();
+    match uxo_core::echo::clean_mic_file(mic, system, &dst, aligned) {
         Ok(leak @ Leak::Found { path: p, back }) => {
             flog(data_root, &format!("echo: speaker leak in mic (lag {:.2}s, corr {:.2}, back {back:.2}) suppressed", p.lag_secs, p.corr));
             (dst, leak.hint())
