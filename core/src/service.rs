@@ -97,7 +97,8 @@ fn only_empty_wavs(dir: &Path) -> bool {
     };
     entries.all(|entry| {
         entry.ok().is_some_and(|entry| {
-            entry.file_name() == ALIGNED_MARK
+            let empty_file = || entry.file_type().is_ok_and(|kind| kind.is_file()) && entry.metadata().is_ok_and(|m| m.len() == 0);
+            (entry.file_name() == ALIGNED_MARK && empty_file())
                 || entry.file_type().is_ok_and(|kind| kind.is_file())
                 && entry.path().extension().is_some_and(|ext| ext == "wav")
                 && complete_pcm_frames(&entry.path()) == Some(0)
@@ -150,8 +151,10 @@ fn validate_id(id: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// Метка в папке встречи: дорожки записаны с общим нулевым моментом (с
-/// 0.16.2). У более ранних записей системный звук мог начаться раньше
+/// Метка в папке встречи (пустой файл): запись сделана версией 0.16.2+, где
+/// звук компьютера не начинается раньше микрофона — на Windows дорожки
+/// выровнены по общему нулевому моменту, на Mac микрофон стартует первым.
+/// У более ранних записей Windows системный звук мог начаться раньше
 /// микрофона — для них `echo::speaker_leak` ищет и копию раньше оригинала.
 pub const ALIGNED_MARK: &str = "tracks.aligned";
 
@@ -1303,6 +1306,19 @@ mod tests {
         hound::WavWriter::create(mdir.join("mic.part0.wav"), spec).unwrap().finalize().unwrap();
         assert_eq!(recover_orphan_recordings(&repo, dir.path(), "2026-12-16T00:00:00Z".into()).unwrap(), 0);
         assert!(!mdir.exists());
+        // Файл или папка с тем же именем, но с данными — папку не трогаем.
+        for nonempty in [false, true] {
+            std::fs::create_dir_all(&mdir).unwrap();
+            hound::WavWriter::create(mdir.join("mic.part0.wav"), spec).unwrap().finalize().unwrap();
+            if nonempty {
+                std::fs::write(mdir.join(ALIGNED_MARK), b"data").unwrap();
+            } else {
+                std::fs::create_dir_all(mdir.join(ALIGNED_MARK)).unwrap();
+            }
+            recover_orphan_recordings(&repo, dir.path(), "2026-12-16T00:00:00Z".into()).unwrap();
+            assert!(mdir.join(ALIGNED_MARK).exists());
+            std::fs::remove_dir_all(&mdir).unwrap();
+        }
     }
 
     #[test]
