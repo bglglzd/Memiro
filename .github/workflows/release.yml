@@ -50,6 +50,9 @@ jobs:
       - name: Install Vulkan SDK
         uses: jakoch/install-vulkan-sdk-action@v1
         with:
+          # 1.4.370.0 (16.12.2026): shaderc падает на шейдерах whisper.cpp
+          # («RoundingModeRTE execution mode must not be specified multiple times»).
+          vulkan_version: 1.4.363.1
           install_runtime: true
           cache: true
 
