@@ -85,11 +85,15 @@ impl Recorder for WasapiRecorder {
         let mic_level = self.mic_level.clone();
         let sys_level = self.system_level.clone();
 
+        // Общий нулевой момент: поток, открывшийся позже, начинает файл с
+        // тишины на величину опоздания — иначе дорожки сдвинуты на время
+        // открытия устройства (~0.2 с), и эхо-фильтр путает оригинал с копией.
+        let t0 = Instant::now();
         let mic = std::thread::spawn(move || {
-            capture_loop(mic_pb, Source::Mic, stop_mic, mic_level)
+            capture_loop(mic_pb, Source::Mic, stop_mic, mic_level, t0)
         });
         let system = std::thread::spawn(move || {
-            capture_loop(sys_pb, Source::Loopback, stop_sys, sys_level)
+            capture_loop(sys_pb, Source::Loopback, stop_sys, sys_level, t0)
         });
 
         *running = Some(Running {
@@ -231,6 +235,8 @@ fn open_stream(
 }
 
 /// Поток захвата одной дорожки: пишет WAV до сигнала stop.
+/// Время файла считается от `t0` (общего для обеих дорожек): опоздание
+/// открытия потока — тишина в начале.
 /// Заполняет тишиной по стенным часам (дорожки равной длины) и — для loopback —
 /// переоткрывает поток при заглохании/ошибке (смена устройства, инвалидация).
 fn capture_loop(
@@ -238,6 +244,7 @@ fn capture_loop(
     source: Source,
     stop: Arc<AtomicBool>,
     level: Arc<AtomicU32>,
+    t0: Instant,
 ) -> AppResult<()> {
     let label = match source {
         Source::Mic => "mic",
@@ -249,6 +256,9 @@ fn capture_loop(
     let blockalign = format.get_blockalign() as usize;
 
     let (mut client, mut capture, mut h_event) = open_stream(source, &format)?;
+    // Начало файла — момент `t0`: опоздание открытия потока (замер сразу
+    // после старта потока, до создания файла) — тишиной.
+    let lead = (t0.elapsed().as_secs_f64() * SAMPLE_RATE as f64) as u64;
 
     let spec = hound::WavSpec {
         channels: 1,
@@ -259,7 +269,18 @@ fn capture_loop(
     let mut writer =
         hound::WavWriter::create(&path, spec).map_err(|e| AppError::Audio(e.to_string()))?;
 
-    dlog(&path, &format!("{label}: stream started (blockalign={blockalign})"));
+    for _ in 0..lead {
+        writer
+            .write_sample(0i16)
+            .map_err(|e| AppError::Audio(e.to_string()))?;
+    }
+    dlog(
+        &path,
+        &format!(
+            "{label}: stream started (blockalign={blockalign}, lead={}ms)",
+            lead * 1000 / SAMPLE_RATE as u64
+        ),
+    );
 
     // Диагностика.
     let mut reads: u64 = 0;
@@ -268,9 +289,9 @@ fn capture_loop(
     let mut peak: i32 = 0;
 
     // Синхронизация по стенным часам и watchdog.
-    let started = Instant::now();
-    let mut samples_written: u64 = 0; // включая тишину-заполнение
-    let mut silence_filled: u64 = 0;
+    let started = t0;
+    let mut samples_written: u64 = lead; // включая тишину-заполнение
+    let mut silence_filled: u64 = lead;
     let mut last_data = Instant::now();
     let mut reopen_fails: u32 = 0;
     let mut gave_up = false;
