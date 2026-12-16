@@ -202,12 +202,15 @@ pub fn drop_cross_echo(mic: Vec<Segment>, system: Vec<Segment>, hint: EchoHint) 
         let (x, y) = (words_of(&a.text).len(), words_of(&b.text).len());
         x.max(y) * 2 <= x.min(y) * 3
     };
-    let (lag, own_back) = match hint {
+    // (задержка утечки, копия в микрофоне — если `dt + lag` меньше этого,
+    // ваш голос вернулся — если не меньше второго; между — не трогаем).
+    let (lag, leak_below, own_back) = match hint {
         EchoHint::Unclear => return (mic, system, 0, 0),
-        // Ваш голос возвращается в звонок не раньше чем через ~0.3 с после
-        // того места, где была бы копия из колонок.
-        EchoHint::Leak { lag_secs } => (lag_secs as f64, 0.3),
-        EchoHint::None => (0.0, 0.15),
+        // Копия из колонок — рядом с измеренной задержкой (или позже: свой
+        // голос раньше микрофона в звонок не попадёт); ваш голос
+        // возвращается не раньше чем через ~0.3 с после неё.
+        EchoHint::Leak { lag_secs } => (lag_secs as f64, 0.15, 0.3),
+        EchoHint::None => (0.0, 0.15, 0.15),
     };
     for (j, s) in system.iter().enumerate() {
         for (i, m) in mic.iter().enumerate() {
@@ -218,6 +221,8 @@ pub fn drop_cross_echo(mic: Vec<Segment>, system: Vec<Segment>, hint: EchoHint) 
             if dt + lag >= own_back {
                 // ваш голос вернулся из звонка
                 drop_sys[j] |= similar(m, s) && only_copy(s, m);
+            } else if dt + lag >= leak_below {
+                // ни то ни другое — лучше повтор, чем чужой голос вместо своего
             } else {
                 // собеседник из колонок в микрофоне
                 drop_mic[i] |= only_copy(m, s);
@@ -593,6 +598,11 @@ mod tests {
         assert_eq!((m.len(), s.len(), dm, ds), (1, 0, 0, 1));
         // Направление не понятно — ничего не трогаем.
         let (m, s, dm, ds) = drop_cross_echo(mic(), system(), EchoHint::Unclear);
+        assert_eq!((m.len(), s.len(), dm, ds), (1, 1, 0, 0));
+        // Утечка 40 мс, а реплика звонка позже на 0.2 с: ни на утечку, ни на
+        // возврат не похоже — свой оригинал не убираем.
+        let system = vec![seg(3.2, "мы обсуждаем бюджет на следующий квартал")];
+        let (m, s, dm, ds) = drop_cross_echo(mic(), system, EchoHint::Leak { lag_secs: 0.04 });
         assert_eq!((m.len(), s.len(), dm, ds), (1, 1, 0, 0));
     }
 

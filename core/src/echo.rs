@@ -163,12 +163,16 @@ fn detect_env(mut ea: Vec<f32>, eb: &[f32], min_lag: f32, max_lag: f32) -> Optio
 }
 
 /// Корреляция `target` с `reference`, задержанной на `lag_secs` (±40 мс),
-/// без требования выделенности пика.
-fn corr_near(ea: &[f32], eb: &[f32], lag_secs: f32) -> f32 {
+/// без требования выделенности пика. `None` — у опоры слишком мало речи
+/// (шумный или сжатый микрофон): мерить нечем, это не «слабая связь».
+fn corr_near(ea: &[f32], eb: &[f32], lag_secs: f32) -> Option<f32> {
     let active = active_frames(eb);
+    if active.iter().filter(|a| **a).count() < 100 {
+        return None;
+    }
     let (a, b) = (detail(ea), detail(eb));
     let l = (lag_secs * SR / ENV as f32).round().max(0.0) as usize;
-    (l.saturating_sub(2)..=l + 2).map(|l| corr_at(&a, &b, l, &active)).fold(0.0, f32::max)
+    Some((l.saturating_sub(2)..=l + 2).map(|l| corr_at(&a, &b, l, &active)).fold(0.0, f32::max))
 }
 
 /// Записи до 0.16.2: «звук компьютера» начинал писаться раньше микрофона
@@ -217,7 +221,9 @@ pub fn speaker_leak(mic: &[f32], system: &[f32]) -> Leak {
     if path.lag_secs >= 0.0 {
         return Leak::Found { path, back: 0.0 };
     }
-    let back = corr_near(&es, &em, -path.lag_secs);
+    let Some(back) = corr_near(&es, &em, -path.lag_secs) else {
+        return Leak::Unclear { path, back: f32::NAN };
+    };
     if path.corr >= back + DIRECTION_MARGIN {
         Leak::Found { path, back }
     } else if back >= path.corr + DIRECTION_MARGIN {
