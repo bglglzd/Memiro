@@ -265,7 +265,9 @@ fn drop_aligned_mark(dir: &Path) {
 /// Восстановление: части нескольких сегментов выравниваем попарно по номеру,
 /// как при обычной остановке. Пары не сходятся — метку убираем.
 fn align_recovered_parts(dir: &Path, mic: &[PathBuf], system: &[PathBuf]) {
-    if mic.len() <= 1 && system.len() <= 1 {
+    // Одной дорожки частей нет — она уже собрана (части выровнены до сборки)
+    // или не писалась: сопоставлять нечего.
+    if (mic.len() <= 1 && system.len() <= 1) || mic.is_empty() || system.is_empty() {
         return;
     }
     let index = |p: &PathBuf, track| p.file_name().and_then(|n| n.to_str()).and_then(|n| parse_part_index(n, track));
@@ -1392,7 +1394,7 @@ mod tests {
     fn recovered_paused_segments_keep_tracks_aligned() {
         let (dir, repo, _) = setup();
         let spec = hound::WavSpec { channels: 1, sample_rate: 16_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
-        for (id, counterpart) in [("ok", true), ("odd", false)] {
+        for (id, counterpart) in [("ok", true), ("odd", false), ("half", true)] {
             let mdir = meeting_dir(dir.path(), id);
             std::fs::create_dir_all(&mdir).unwrap();
             std::fs::write(mdir.join(ALIGNED_MARK), b"").unwrap();
@@ -1407,15 +1409,23 @@ mod tests {
             if counterpart {
                 write("system.part1.wav", 8_000, 4);
             }
+            if id == "half" {
+                for i in 0..2 {
+                    std::fs::rename(mdir.join(format!("mic.part{i}.wav")), mdir.join(format!("mic.tmp{i}.wav"))).unwrap();
+                }
+                assemble_track(&[mdir.join("mic.tmp0.wav"), mdir.join("mic.tmp1.wav")], &mdir.join("mic.wav")).unwrap();
+            }
         }
-        assert_eq!(recover_orphan_recordings(&repo, dir.path(), "2026-12-16T00:00:00Z".into()).unwrap(), 2);
+        assert_eq!(recover_orphan_recordings(&repo, dir.path(), "2026-12-16T00:00:00Z".into()).unwrap(), 3);
+        assert!(meeting_dir(dir.path(), "half").join(ALIGNED_MARK).exists());
         let ok = meeting_dir(dir.path(), "ok");
         let read = |name: &str| -> Vec<i16> { hound::WavReader::open(ok.join(name)).unwrap().into_samples().map(Result::unwrap).collect() };
         let (m, s) = (read("mic.wav"), read("system.wav"));
         assert_eq!(m.len(), s.len());
         assert_eq!(m.iter().position(|&v| v == 3), Some(16_000 + 1_440));
         assert!(ok.join(ALIGNED_MARK).exists());
-        // Пары частей не сходятся — сдвиг неизвестен, метки нет.
+        // Пары частей не сходятся — сдвиг неизвестен, метки нет. Части одной
+        // дорожки уже собраны (сбой между сборками) — метка остаётся.
         assert!(!meeting_dir(dir.path(), "odd").join(ALIGNED_MARK).exists());
     }
 
