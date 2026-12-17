@@ -24,17 +24,25 @@ export function titleIsAuto(meetingId: string): boolean {
 /// ИИ после расшифровки (если ключ настроен): заголовок/участники/тема и
 /// «Итоги встречи». Всё в фоне; ошибки не мешают расшифровке. Возвращает
 /// true, если метаданные встречи изменились.
-/// Встречи, по которым заголовок/итоги уже запрошены: «Назвать» во время
-/// медленного ответа не шлёт второй такой же запрос.
-const aiRunning = new Set<string>();
+/// Заголовок/итоги по встрече идут по очереди: «Назвать» или новая расшифровка
+/// во время медленного ответа ждут его, а не шлют такой же запрос параллельно
+/// (после него повторный запуск видит готовое и ничего не дублирует).
+const aiQueue = new Map<string, Promise<boolean>>();
 
-export async function runAutoAi(meeting: Meeting): Promise<boolean> {
+export function runAutoAi(meeting: Meeting): Promise<boolean> {
+  const prev = aiQueue.get(meeting.id);
+  if (prev) logTrail(`auto ai ${meeting.id}: queued after the pending run`);
+  const run = prev ? prev.catch(() => false).then(() => autoAiOnce(meeting)) : autoAiOnce(meeting);
+  aiQueue.set(meeting.id, run);
+  void run.finally(() => {
+    if (aiQueue.get(meeting.id) === run) aiQueue.delete(meeting.id);
+  });
+  return run;
+}
+
+async function autoAiOnce(meeting: Meeting): Promise<boolean> {
   const s = getSettings();
   const tag = `auto ai ${meeting.id}`;
-  if (aiRunning.has(meeting.id)) {
-    logTrail(`${tag}: skipped, already running`);
-    return false;
-  }
   if (!isAiConfigured(s)) {
     logTrail(`${tag}: skipped, AI not configured`);
     return false;
@@ -49,7 +57,6 @@ export async function runAutoAi(meeting: Meeting): Promise<boolean> {
 
   const ctx = meetingContext(meeting, getLabels(meeting.id));
   let changed = false;
-  aiRunning.add(meeting.id);
   try {
     if (wantTitle) {
       signal({ id: meeting.id, op: "ai", busy: true, label: "Придумываю заголовок…" });
@@ -85,8 +92,6 @@ export async function runAutoAi(meeting: Meeting): Promise<boolean> {
   } catch (e) {
     logError(tag, e);
     signal({ id: meeting.id, op: "ai", busy: false, error: `ИИ после расшифровки: ${String(e)}` });
-  } finally {
-    aiRunning.delete(meeting.id);
   }
   return changed;
 }

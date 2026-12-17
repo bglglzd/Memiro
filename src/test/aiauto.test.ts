@@ -117,18 +117,23 @@ describe("runAutoAi trail", () => {
     expect(seen).toEqual([{ id: "m3", op: "ai", busy: false }]);
   });
 
-  it("does not start a second run for the same meeting while one is pending", async () => {
+  it("queues a second run for the same meeting behind the pending one", async () => {
     saveSettings(withAi());
     let answer = (_: unknown) => {};
-    api.suggestMeta.mockReturnValue(new Promise((r) => { answer = r; }));
+    api.suggestMeta.mockReturnValueOnce(new Promise((r) => { answer = r; }));
+    api.updateMeetingMeta.mockResolvedValue(undefined);
     api.getReports.mockResolvedValue({ summary: "есть" });
     const m4 = { ...meeting, id: "m4" };
     const first = runAutoAi(m4);
-    expect(await runAutoAi(m4)).toBe(false);
-    expect(lines()).toContain("auto ai m4: skipped, already running");
+    const second = runAutoAi(m4);
+    expect(lines()).toContain("auto ai m4: queued after the pending run");
+    await Promise.resolve();
     expect(api.suggestMeta).toHaveBeenCalledTimes(1);
-    answer({ title: "", participants: "", topic: "" });
-    await first;
+    answer({ title: "Планёрка", participants: "", topic: "" });
+    expect(await first).toBe(true);
+    // Заголовок уже поставлен, итоги есть — повтор ничего не запрашивает.
+    expect(await second).toBe(false);
+    expect(api.suggestMeta).toHaveBeenCalledTimes(1);
     expect(autoAiState("m4")).toBeNull();
   });
 });
