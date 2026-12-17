@@ -43,7 +43,7 @@ export async function runAutoAi(meeting: Meeting): Promise<boolean> {
   let changed = false;
   try {
     if (wantTitle) {
-      signal({ id: meeting.id, busy: true, label: "Придумываю заголовок…" });
+      signal({ id: meeting.id, op: "ai", busy: true, label: "Придумываю заголовок…" });
       const m = await api.suggestMeta(meeting.id, s.ai, ctx);
       if (m.title) {
         await api.updateMeetingMeta(
@@ -67,15 +67,15 @@ export async function runAutoAi(meeting: Meeting): Promise<boolean> {
       if (!wantSummary) logTrail(`${tag}: summary already exists`);
     }
     if (wantSummary) {
-      signal({ id: meeting.id, busy: true, label: "Подвожу итоги встречи…" });
+      signal({ id: meeting.id, op: "ai", busy: true, label: "Подвожу итоги встречи…" });
       await api.generateReport(meeting.id, "summary", s.ai, ctx);
       window.dispatchEvent(new CustomEvent(REPORTS_EVENT, { detail: { id: meeting.id } }));
       logTrail(`${tag}: summary done`);
     }
-    signal({ id: meeting.id, busy: false });
+    signal({ id: meeting.id, op: "ai", busy: false });
   } catch (e) {
     logError(tag, e);
-    signal({ id: meeting.id, busy: false, error: `ИИ после расшифровки: ${String(e)}` });
+    signal({ id: meeting.id, op: "ai", busy: false, error: `ИИ после расшифровки: ${String(e)}` });
   }
   return changed;
 }
@@ -91,19 +91,19 @@ export async function runAutoCorrect(meetingId: string, force = false): Promise<
   const s = getSettings();
   if (!isAiConfigured(s)) return null;
   if (!force && s.aiAuto.correct !== true) return null;
-  signal({ id: meetingId, busy: true, label: "Исправляю ошибки распознавания…" });
+  signal({ id: meetingId, op: "correct", busy: true, label: "Исправляю ошибки распознавания…" });
   try {
     const glossary = [s.whisper.vocabulary, s.whisper.learned]
       .map((v) => v?.trim())
       .filter(Boolean)
       .join("\n");
     const r = await api.aiCorrectTranscript(meetingId, s.ai, glossary);
-    signal({ id: meetingId, busy: false });
+    signal({ id: meetingId, op: "correct", busy: false });
     window.dispatchEvent(new CustomEvent(TRANSCRIPT_EVENT, { detail: { id: meetingId, changed: r.changed } }));
     return r.changed;
   } catch (e) {
     logError("ai correct", e);
-    signal({ id: meetingId, busy: false, error: `ИИ-правка расшифровки: ${String(e)}` });
+    signal({ id: meetingId, op: "correct", busy: false, error: `ИИ-правка расшифровки: ${String(e)}` });
     return null;
   }
 }

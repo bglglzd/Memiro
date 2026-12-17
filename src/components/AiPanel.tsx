@@ -90,7 +90,7 @@ export function AiPanel({ meeting, labels, hasTranscript, reports, onReport, onM
     const on = (e: Event) => {
       const d = (e as CustomEvent<AiAutoDetail>).detail;
       if (d.id !== meeting.id) return;
-      setAuto(d.busy ? d : null);
+      setAuto(autoAiState(meeting.id));
     };
     window.addEventListener(AI_AUTO_EVENT, on);
     return () => window.removeEventListener(AI_AUTO_EVENT, on);

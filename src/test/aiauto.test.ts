@@ -15,7 +15,7 @@ vi.mock("../log", () => ({ logTrail: trail, logError }));
 
 import { runAutoAi } from "../aiauto";
 import { getSettings, saveSettings } from "../settings";
-import { autoAiState, takeAutoAiError } from "../reports";
+import { autoAiError, autoAiState, setAutoAiState } from "../reports";
 import type { Meeting } from "../types";
 
 const meeting: Meeting = {
@@ -83,8 +83,24 @@ describe("runAutoAi trail", () => {
     api.suggestMeta.mockRejectedValue("http error: сервер ИИ не ответил за 10 мин");
     expect(await runAutoAi(meeting)).toBe(false);
     expect(logError).toHaveBeenCalledWith("auto ai m1", "http error: сервер ИИ не ответил за 10 мин");
-    // Встреча была закрыта — ошибку покажут, когда её откроют, и один раз.
-    expect(takeAutoAiError("m1")).toContain("сервер ИИ не ответил за 10 мин");
-    expect(takeAutoAiError("m1")).toBe("");
+    // Встреча была закрыта — ошибку покажут, когда её откроют (и при повторном
+    // монтировании экрана), пока ИИ по встрече не запустят снова.
+    expect(autoAiError("m1")).toContain("сервер ИИ не ответил за 10 мин");
+    expect(autoAiError("m1")).toContain("сервер ИИ не ответил за 10 мин");
+    api.suggestMeta.mockResolvedValue({ title: "", participants: "", topic: "" });
+    api.getReports.mockResolvedValue({ summary: "есть" });
+    await runAutoAi(meeting);
+    expect(autoAiError("m1")).toBe("");
+  });
+
+  it("keeps parallel AI operations apart", () => {
+    setAutoAiState({ id: "m2", op: "correct", busy: true, label: "Исправляю" });
+    setAutoAiState({ id: "m2", op: "ai", busy: true, label: "Итоги" });
+    setAutoAiState({ id: "m2", op: "correct", busy: false, error: "правка упала" });
+    // Итоги ещё идут, ошибка правки не потерялась.
+    expect(autoAiState("m2")?.label).toBe("Итоги");
+    setAutoAiState({ id: "m2", op: "ai", busy: false });
+    expect(autoAiState("m2")).toBeNull();
+    expect(autoAiError("m2")).toBe("правка упала");
   });
 });
