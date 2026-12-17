@@ -69,19 +69,29 @@ pub struct HttpChatBackend {
 /// пропавший ответ навсегда оставлял бы «Подвожу итоги…» без ошибки.
 pub const AI_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
-/// Ошибка запроса к ИИ: истёкший предел — понятным текстом, остальное как есть.
-/// Ответ сервера со статусом («HTTP 504: … timeout») — не наш предел, его
-/// оставляем как есть.
-fn ai_request_err(e: AppError, timeout: std::time::Duration) -> AppError {
-    let AppError::Http(msg) = &e else { return e };
-    let s = msg.to_lowercase();
-    if !msg.starts_with("HTTP ") && (s.contains("timed out") || s.contains("timeout")) {
-        let secs = timeout.as_secs();
-        let limit = if secs >= 60 { format!("{} мин", secs / 60) } else { format!("{secs} с") };
-        AppError::Http(format!("сервер ИИ не ответил за {limit}"))
-    } else {
-        e
+/// Истёк ли предел ожидания: по виду ошибки, не по тексту (на Windows текст
+/// системный и локализованный — «Попытка установить соединение…»).
+fn is_timeout_io(e: &std::io::Error) -> bool {
+    matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock)
+}
+
+/// Сервер не ответил вовремя. Не сюда: не удалось соединиться
+/// (`ConnectionFailed` — сервер выключен) и ответ со статусом (HTTP 504).
+fn is_response_timeout(e: &ureq::Error) -> bool {
+    match e {
+        ureq::Error::Transport(t) if t.kind() == ureq::ErrorKind::Io => {
+            std::error::Error::source(t)
+                .and_then(|s| s.downcast_ref::<std::io::Error>())
+                .is_some_and(is_timeout_io)
+        }
+        _ => false,
     }
+}
+
+fn timeout_err(timeout: std::time::Duration) -> AppError {
+    let secs = timeout.as_secs();
+    let limit = if secs >= 60 { format!("{} мин", secs / 60) } else { format!("{secs} с") };
+    AppError::Http(format!("сервер ИИ не ответил за {limit}"))
 }
 
 /// Модели, которые отдаёт OpenAI-совместимый сервер (`GET {base}/models`).
@@ -267,10 +277,20 @@ impl HttpChatBackend {
             .set("Authorization", &format!("Bearer {}", self.config.api_key))
             .set("Content-Type", "application/json")
             .send_json(body)
-            .map_err(|e| ai_request_err(http_err(e), self.timeout))?;
-        let value: serde_json::Value = resp
-            .into_json()
-            .map_err(|e| ai_request_err(AppError::Http(e.to_string()), self.timeout))?;
+            .map_err(|e| {
+                if is_response_timeout(&e) {
+                    timeout_err(self.timeout)
+                } else {
+                    http_err(e)
+                }
+            })?;
+        let value: serde_json::Value = resp.into_json().map_err(|e| {
+            if is_timeout_io(&e) {
+                timeout_err(self.timeout)
+            } else {
+                AppError::Http(e.to_string())
+            }
+        })?;
         let content = value
             .get("choices")
             .and_then(|c| c.get(0))
@@ -943,10 +963,24 @@ mod tests {
 
     #[test]
     fn timeout_message_names_minutes() {
-        let e = ai_request_err(AppError::Http("Network Error: timed out reading response".into()), AI_TIMEOUT);
-        assert_eq!(e.to_string(), AppError::Http("сервер ИИ не ответил за 10 мин".into()).to_string());
-        let gw = ai_request_err(AppError::Http("HTTP 504: Gateway Timeout".into()), AI_TIMEOUT);
-        assert!(gw.to_string().contains("HTTP 504"), "{gw}");
+        assert_eq!(timeout_err(AI_TIMEOUT).to_string(), AppError::Http("сервер ИИ не ответил за 10 мин".into()).to_string());
+        // Вид ошибки, а не текст: локализованное сообщение Windows тоже таймаут.
+        let win = std::io::Error::new(std::io::ErrorKind::TimedOut, "Попытка установить соединение была безуспешной");
+        assert!(is_timeout_io(&win));
+        assert!(!is_timeout_io(&std::io::Error::new(std::io::ErrorKind::ConnectionReset, "timed out")));
+    }
+
+    #[test]
+    fn refused_connection_is_not_reported_as_timeout() {
+        // Сервер выключен — это не «не ответил за 10 мин».
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let cfg = AiConfig {
+            base_url: format!("http://127.0.0.1:{port}"),
+            api_key: "k".into(),
+            model: "m".into(),
+        };
+        let err = HttpChatBackend::new(cfg).chat("s", "u").unwrap_err().to_string();
+        assert!(!err.contains("не ответил"), "{err}");
     }
 
     fn spawn_mock_server(content: &str) -> String {
