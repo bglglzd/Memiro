@@ -116,4 +116,19 @@ describe("runAutoAi trail", () => {
     expect(autoAiError("m3")).toBe("правка упала");
     expect(seen).toEqual([{ id: "m3", op: "ai", busy: false }]);
   });
+
+  it("does not start a second run for the same meeting while one is pending", async () => {
+    saveSettings(withAi());
+    let answer = (_: unknown) => {};
+    api.suggestMeta.mockReturnValue(new Promise((r) => { answer = r; }));
+    api.getReports.mockResolvedValue({ summary: "есть" });
+    const m4 = { ...meeting, id: "m4" };
+    const first = runAutoAi(m4);
+    expect(await runAutoAi(m4)).toBe(false);
+    expect(lines()).toContain("auto ai m4: skipped, already running");
+    expect(api.suggestMeta).toHaveBeenCalledTimes(1);
+    answer({ title: "", participants: "", topic: "" });
+    await first;
+    expect(autoAiState("m4")).toBeNull();
+  });
 });

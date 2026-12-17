@@ -24,9 +24,17 @@ export function titleIsAuto(meetingId: string): boolean {
 /// ИИ после расшифровки (если ключ настроен): заголовок/участники/тема и
 /// «Итоги встречи». Всё в фоне; ошибки не мешают расшифровке. Возвращает
 /// true, если метаданные встречи изменились.
+/// Встречи, по которым заголовок/итоги уже запрошены: «Назвать» во время
+/// медленного ответа не шлёт второй такой же запрос.
+const aiRunning = new Set<string>();
+
 export async function runAutoAi(meeting: Meeting): Promise<boolean> {
   const s = getSettings();
   const tag = `auto ai ${meeting.id}`;
+  if (aiRunning.has(meeting.id)) {
+    logTrail(`${tag}: skipped, already running`);
+    return false;
+  }
   if (!isAiConfigured(s)) {
     logTrail(`${tag}: skipped, AI not configured`);
     return false;
@@ -41,6 +49,7 @@ export async function runAutoAi(meeting: Meeting): Promise<boolean> {
 
   const ctx = meetingContext(meeting, getLabels(meeting.id));
   let changed = false;
+  aiRunning.add(meeting.id);
   try {
     if (wantTitle) {
       signal({ id: meeting.id, op: "ai", busy: true, label: "Придумываю заголовок…" });
@@ -76,6 +85,8 @@ export async function runAutoAi(meeting: Meeting): Promise<boolean> {
   } catch (e) {
     logError(tag, e);
     signal({ id: meeting.id, op: "ai", busy: false, error: `ИИ после расшифровки: ${String(e)}` });
+  } finally {
+    aiRunning.delete(meeting.id);
   }
   return changed;
 }
