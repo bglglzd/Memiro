@@ -1,0 +1,71 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const { api, trail, logError } = vi.hoisted(() => ({
+  api: {
+    suggestMeta: vi.fn(),
+    updateMeetingMeta: vi.fn(),
+    getReports: vi.fn(),
+    generateReport: vi.fn(),
+  },
+  trail: vi.fn(),
+  logError: vi.fn(),
+}));
+vi.mock("../api", () => ({ api }));
+vi.mock("../log", () => ({ logTrail: trail, logError }));
+
+import { runAutoAi } from "../aiauto";
+import { getSettings, saveSettings } from "../settings";
+import type { Meeting } from "../types";
+
+const meeting: Meeting = {
+  id: "m1",
+  created_at: "2026-12-18T01:16:27Z",
+  title: "Новая встреча",
+  participants: "",
+  topic: "",
+  duration_secs: 190,
+  folder: "m1",
+  status: "transcribed",
+};
+
+const withAi = () => ({
+  ...getSettings(),
+  ai: { base_url: "https://ai.example/v1", api_key: "k", model: "m" },
+});
+
+const lines = () => trail.mock.calls.map((c) => c[0] as string);
+
+describe("runAutoAi trail", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.clearAllMocks();
+  });
+
+  it("logs why it did nothing when AI is not configured", async () => {
+    saveSettings({ ...getSettings(), ai: { base_url: "", api_key: "", model: "" } });
+    expect(await runAutoAi(meeting)).toBe(false);
+    expect(lines()).toEqual(["auto ai m1: skipped, AI not configured"]);
+  });
+
+  it("logs each step of title and summary, without meeting text", async () => {
+    saveSettings(withAi());
+    api.suggestMeta.mockResolvedValue({ title: "Секретный проект", participants: "", topic: "" });
+    api.updateMeetingMeta.mockResolvedValue(undefined);
+    api.getReports.mockResolvedValue({});
+    api.generateReport.mockResolvedValue("итог");
+    expect(await runAutoAi(meeting)).toBe(true);
+    expect(lines()).toEqual([
+      "auto ai m1: start (title=true, summary=true)",
+      "auto ai m1: title set",
+      "auto ai m1: summary done",
+    ]);
+    expect(lines().join(" ")).not.toContain("Секретный");
+  });
+
+  it("logs the failing step as an error", async () => {
+    saveSettings(withAi());
+    api.suggestMeta.mockRejectedValue("http error: сервер ИИ не ответил за 10 мин");
+    expect(await runAutoAi(meeting)).toBe(false);
+    expect(logError).toHaveBeenCalledWith("auto ai m1", "http error: сервер ИИ не ответил за 10 мин");
+  });
+});

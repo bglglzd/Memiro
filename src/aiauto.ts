@@ -5,7 +5,7 @@ import { getLabels } from "./labels";
 import { meetingContext } from "./speakers";
 import { AI_AUTO_EVENT, REPORTS_EVENT } from "./reports";
 import type { AiAutoDetail } from "./reports";
-import { logError } from "./log";
+import { logError, logTrail } from "./log";
 
 function signal(detail: AiAutoDetail) {
   window.dispatchEvent(new CustomEvent(AI_AUTO_EVENT, { detail }));
@@ -25,10 +25,18 @@ export function titleIsAuto(meetingId: string): boolean {
 /// true, если метаданные встречи изменились.
 export async function runAutoAi(meeting: Meeting): Promise<boolean> {
   const s = getSettings();
-  if (!isAiConfigured(s)) return false;
+  const tag = `auto ai ${meeting.id}`;
+  if (!isAiConfigured(s)) {
+    logTrail(`${tag}: skipped, AI not configured`);
+    return false;
+  }
   const wantTitle = s.aiAuto.title && titleIsAuto(meeting.id);
   let wantSummary = s.aiAuto.summary;
-  if (!wantTitle && !wantSummary) return false;
+  if (!wantTitle && !wantSummary) {
+    logTrail(`${tag}: skipped (title setting=${s.aiAuto.title}, summary setting=${s.aiAuto.summary})`);
+    return false;
+  }
+  logTrail(`${tag}: start (title=${wantTitle}, summary=${wantSummary})`);
 
   const ctx = meetingContext(meeting, getLabels(meeting.id));
   let changed = false;
@@ -47,20 +55,25 @@ export async function runAutoAi(meeting: Meeting): Promise<boolean> {
         ctx.title = m.title;
         if (!ctx.participants) ctx.participants = m.participants;
         changed = true;
+        logTrail(`${tag}: title set`);
+      } else {
+        logTrail(`${tag}: no title in AI answer`);
       }
     }
     if (wantSummary) {
       const existing = await api.getReports(meeting.id).catch(() => ({}));
       wantSummary = !("summary" in existing);
+      if (!wantSummary) logTrail(`${tag}: summary already exists`);
     }
     if (wantSummary) {
       signal({ id: meeting.id, busy: true, label: "Подвожу итоги встречи…" });
       await api.generateReport(meeting.id, "summary", s.ai, ctx);
       window.dispatchEvent(new CustomEvent(REPORTS_EVENT, { detail: { id: meeting.id } }));
+      logTrail(`${tag}: summary done`);
     }
     signal({ id: meeting.id, busy: false });
   } catch (e) {
-    logError("auto ai", e);
+    logError(tag, e);
     signal({ id: meeting.id, busy: false, error: `ИИ после расшифровки: ${String(e)}` });
   }
   return changed;

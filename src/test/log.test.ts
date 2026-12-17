@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { logInfo, logError, getLogText, clearLog, setAppInfo, persistable } from "../log";
+import { logInfo, logError, logTrail, getLogText, clearLog, setAppInfo, persistable } from "../log";
 
 describe("log", () => {
   beforeEach(() => clearLog());
@@ -14,6 +14,11 @@ describe("log", () => {
     expect(t).toContain("INFO hello");
     expect(t).toContain("ERROR ctx:");
     expect(t).toContain("boom");
+  });
+
+  it("trail lines go to the in-memory log as info", () => {
+    logTrail("auto ai m1: start");
+    expect(getLogText()).toContain("INFO auto ai m1: start");
   });
 
   it("clear empties the log", () => {
