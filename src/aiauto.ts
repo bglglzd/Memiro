@@ -32,7 +32,12 @@ const aiQueue = new Map<string, Promise<boolean>>();
 export function runAutoAi(meeting: Meeting): Promise<boolean> {
   const prev = aiQueue.get(meeting.id);
   if (prev) logTrail(`auto ai ${meeting.id}: queued after the pending run`);
-  const run = prev ? prev.catch(() => false).then(() => autoAiOnce(meeting)) : autoAiOnce(meeting);
+  // В очереди — свежие данные встречи: предыдущий запуск или человек могли
+  // поменять название и участников.
+  const fresh = () => api.getMeeting(meeting.id).catch(() => meeting);
+  const run = prev
+    ? prev.catch(() => false).then(fresh).then((m) => autoAiOnce(m ?? meeting))
+    : autoAiOnce(meeting);
   aiQueue.set(meeting.id, run);
   void run.finally(() => {
     if (aiQueue.get(meeting.id) === run) aiQueue.delete(meeting.id);

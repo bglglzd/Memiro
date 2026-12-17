@@ -5,6 +5,7 @@ const { api, trail, logError } = vi.hoisted(() => ({
     suggestMeta: vi.fn(),
     updateMeetingMeta: vi.fn(),
     getReports: vi.fn(),
+    getMeeting: vi.fn(),
     generateReport: vi.fn(),
   },
   trail: vi.fn(),
@@ -124,6 +125,7 @@ describe("runAutoAi trail", () => {
     api.updateMeetingMeta.mockResolvedValue(undefined);
     api.getReports.mockResolvedValue({ summary: "есть" });
     const m4 = { ...meeting, id: "m4" };
+    api.getMeeting.mockResolvedValue({ ...m4, title: "Планёрка" });
     const first = runAutoAi(m4);
     const second = runAutoAi(m4);
     expect(lines()).toContain("auto ai m4: queued after the pending run");
@@ -134,6 +136,7 @@ describe("runAutoAi trail", () => {
     // Заголовок уже поставлен, итоги есть — повтор ничего не запрашивает.
     expect(await second).toBe(false);
     expect(api.suggestMeta).toHaveBeenCalledTimes(1);
+    expect(api.getMeeting).toHaveBeenCalledWith("m4");
     expect(autoAiState("m4")).toBeNull();
   });
 });
