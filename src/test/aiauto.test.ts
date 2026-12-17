@@ -15,7 +15,7 @@ vi.mock("../log", () => ({ logTrail: trail, logError }));
 
 import { runAutoAi } from "../aiauto";
 import { getSettings, saveSettings } from "../settings";
-import { autoAiState } from "../reports";
+import { autoAiState, takeAutoAiError } from "../reports";
 import type { Meeting } from "../types";
 
 const meeting: Meeting = {
@@ -83,5 +83,8 @@ describe("runAutoAi trail", () => {
     api.suggestMeta.mockRejectedValue("http error: сервер ИИ не ответил за 10 мин");
     expect(await runAutoAi(meeting)).toBe(false);
     expect(logError).toHaveBeenCalledWith("auto ai m1", "http error: сервер ИИ не ответил за 10 мин");
+    // Встреча была закрыта — ошибку покажут, когда её откроют, и один раз.
+    expect(takeAutoAiError("m1")).toContain("сервер ИИ не ответил за 10 мин");
+    expect(takeAutoAiError("m1")).toBe("");
   });
 });

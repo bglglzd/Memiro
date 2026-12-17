@@ -86,10 +86,22 @@ export interface AiAutoDetail {
 /// Идущая сейчас фоновая работа ИИ по встречам: панель, открывшаяся уже после
 /// события «занят» (первая расшифровка, медленный сервер), видит её при монтировании.
 const autoBusy = new Map<string, AiAutoDetail>();
+/// Последняя ошибка фонового ИИ, пока её не показали: встреча могла быть
+/// закрыта, когда сервер не ответил.
+const autoErrors = new Map<string, string>();
 
 export function setAutoAiState(d: AiAutoDetail): void {
   if (d.busy) autoBusy.set(d.id, d);
   else autoBusy.delete(d.id);
+  if (d.error) autoErrors.set(d.id, d.error);
+  else autoErrors.delete(d.id);
+}
+
+/// Ошибка фонового ИИ по встрече (один раз: показанная больше не всплывает).
+export function takeAutoAiError(id: string): string {
+  const e = autoErrors.get(id) ?? "";
+  autoErrors.delete(id);
+  return e;
 }
 
 export function autoAiState(id: string): AiAutoDetail | null {
