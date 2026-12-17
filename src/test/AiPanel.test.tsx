@@ -5,6 +5,7 @@ import { useState } from "react";
 import { AiPanel } from "../components/AiPanel";
 import type { Meeting, ReportKind } from "../types";
 import { api } from "../api";
+import { setAutoAiState } from "../reports";
 
 vi.mock("../settings", () => ({
   getSettings: () => ({
@@ -56,6 +57,13 @@ function Host({ onMetaSaved = vi.fn(), hasTranscript = true }) {
 
 describe("AiPanel", () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it("shows automatic AI work that started before the panel mounted", () => {
+    setAutoAiState({ id: "a", busy: true, label: "Придумываю заголовок…" });
+    render(<Host />);
+    expect(screen.getByText("Придумываю заголовок…")).toBeInTheDocument();
+    setAutoAiState({ id: "a", busy: false });
+  });
 
   it.each([
     ["Итоги встречи", "summary"],

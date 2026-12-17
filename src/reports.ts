@@ -82,3 +82,16 @@ export interface AiAutoDetail {
   label?: string;
   error?: string;
 }
+
+/// Идущая сейчас фоновая работа ИИ по встречам: панель, открывшаяся уже после
+/// события «занят» (первая расшифровка, медленный сервер), видит её при монтировании.
+const autoBusy = new Map<string, AiAutoDetail>();
+
+export function setAutoAiState(d: AiAutoDetail): void {
+  if (d.busy) autoBusy.set(d.id, d);
+  else autoBusy.delete(d.id);
+}
+
+export function autoAiState(id: string): AiAutoDetail | null {
+  return autoBusy.get(id) ?? null;
+}

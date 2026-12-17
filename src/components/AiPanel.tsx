@@ -23,7 +23,7 @@ import { api } from "../api";
 import { getSettings, isAiConfigured } from "../settings";
 import { stripMarkdown } from "../export";
 import { meetingContext } from "../speakers";
-import { AI_AUTO_EVENT, PRESETS, REPORT_META, REPORT_ORDER } from "../reports";
+import { AI_AUTO_EVENT, PRESETS, REPORT_META, REPORT_ORDER, autoAiState } from "../reports";
 import type { AiAutoDetail } from "../reports";
 import { Markdown } from "./Markdown";
 import { openBugReport } from "../bugreport";
@@ -76,14 +76,14 @@ export function AiPanel({ meeting, labels, hasTranscript, reports, onReport, onM
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
   }, [kind, meeting.id]);
   // Фоновая работа ИИ после расшифровки (авто-заголовок/итоги).
-  const [auto, setAuto] = useState<AiAutoDetail | null>(null);
+  const [auto, setAuto] = useState<AiAutoDetail | null>(() => autoAiState(meeting.id));
   const configured = isAiConfigured(getSettings());
 
   useEffect(() => {
     setAnswer("");
     setEditKind(null);
     setError("");
-    setAuto(null);
+    setAuto(autoAiState(meeting.id));
   }, [meeting.id]);
 
   useEffect(() => {

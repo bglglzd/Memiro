@@ -15,6 +15,7 @@ vi.mock("../log", () => ({ logTrail: trail, logError }));
 
 import { runAutoAi } from "../aiauto";
 import { getSettings, saveSettings } from "../settings";
+import { autoAiState } from "../reports";
 import type { Meeting } from "../types";
 
 const meeting: Meeting = {
@@ -60,6 +61,21 @@ describe("runAutoAi trail", () => {
       "auto ai m1: summary done",
     ]);
     expect(lines().join(" ")).not.toContain("Секретный");
+    expect(autoAiState("m1")).toBeNull();
+  });
+
+  it("keeps the busy state readable while the AI works", async () => {
+    saveSettings(withAi());
+    let finish: (v: unknown) => void = () => {};
+    api.suggestMeta.mockReturnValue(new Promise((r) => (finish = r)));
+    api.getReports.mockResolvedValue({ summary: "есть" });
+    const run = runAutoAi(meeting);
+    expect(autoAiState("m1")?.label).toBe("Придумываю заголовок…");
+    finish({ title: "", participants: "", topic: "" });
+    await run;
+    expect(autoAiState("m1")).toBeNull();
+    expect(lines()).toContain("auto ai m1: no title in AI answer");
+    expect(lines()).toContain("auto ai m1: summary already exists");
   });
 
   it("logs the failing step as an error", async () => {

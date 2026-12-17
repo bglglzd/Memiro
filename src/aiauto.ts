@@ -3,11 +3,12 @@ import { api } from "./api";
 import { getSettings, isAiConfigured } from "./settings";
 import { getLabels } from "./labels";
 import { meetingContext } from "./speakers";
-import { AI_AUTO_EVENT, REPORTS_EVENT } from "./reports";
+import { AI_AUTO_EVENT, REPORTS_EVENT, setAutoAiState } from "./reports";
 import type { AiAutoDetail } from "./reports";
 import { logError, logTrail } from "./log";
 
 function signal(detail: AiAutoDetail) {
+  setAutoAiState(detail);
   window.dispatchEvent(new CustomEvent(AI_AUTO_EVENT, { detail }));
 }
 
