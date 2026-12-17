@@ -23,7 +23,7 @@ import { api } from "../api";
 import { getSettings, isAiConfigured } from "../settings";
 import { stripMarkdown } from "../export";
 import { meetingContext } from "../speakers";
-import { AI_AUTO_EVENT, PRESETS, REPORT_META, REPORT_ORDER, autoAiState } from "../reports";
+import { AI_AUTO_EVENT, PRESETS, REPORT_META, REPORT_ORDER, autoAiState, clearAutoAiError } from "../reports";
 import type { AiAutoDetail } from "../reports";
 import { Markdown } from "./Markdown";
 import { openBugReport } from "../bugreport";
@@ -124,6 +124,7 @@ export function AiPanel({ meeting, labels, hasTranscript, reports, onReport, onM
     setBusy(what);
     try {
       onReport(what, await api.generateReport(meeting.id, what, c, ctx()));
+      clearAutoAiError(meeting.id);
       if (!editRef.current) onKind(what);
     } catch (e) {
       fail(String(e));
@@ -145,6 +146,7 @@ export function AiPanel({ meeting, labels, hasTranscript, reports, onReport, onM
         m.topic || meeting.topic,
       );
       onMetaSaved();
+      clearAutoAiError(meeting.id);
     } catch (e) {
       fail(String(e));
     } finally {

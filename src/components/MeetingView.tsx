@@ -294,7 +294,9 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved, co
     const on = (e: Event) => {
       const d = (e as CustomEvent<AiAutoDetail>).detail;
       if (d.id !== meeting.id) return;
-      if (d.error || d.busy) setAiError(autoAiError(d.id) || (d.error ?? ""));
+      setAiError(autoAiError(d.id) || (d.error ?? ""));
+      // Автоправка упала посреди пачек (таймаут): прогресс больше не придёт.
+      if (d.op === "correct" && !d.busy && d.error) setAiFix((a) => ({ ...a, running: false }));
     };
     window.addEventListener(AI_AUTO_EVENT, on);
     return () => window.removeEventListener(AI_AUTO_EVENT, on);

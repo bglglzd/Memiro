@@ -15,7 +15,7 @@ vi.mock("../log", () => ({ logTrail: trail, logError }));
 
 import { runAutoAi } from "../aiauto";
 import { getSettings, saveSettings } from "../settings";
-import { autoAiError, autoAiState, setAutoAiState } from "../reports";
+import { AI_AUTO_EVENT, autoAiError, autoAiState, clearAutoAiError, setAutoAiState } from "../reports";
 import type { Meeting } from "../types";
 
 const meeting: Meeting = {
@@ -102,5 +102,18 @@ describe("runAutoAi trail", () => {
     setAutoAiState({ id: "m2", op: "ai", busy: false });
     expect(autoAiState("m2")).toBeNull();
     expect(autoAiError("m2")).toBe("правка упала");
+  });
+
+  it("a successful manual AI request clears the automatic error and tells the screen", () => {
+    setAutoAiState({ id: "m3", op: "ai", busy: false, error: "итоги упали" });
+    setAutoAiState({ id: "m3", op: "correct", busy: false, error: "правка упала" });
+    const seen: unknown[] = [];
+    const on = (e: Event) => seen.push((e as CustomEvent).detail);
+    window.addEventListener(AI_AUTO_EVENT, on);
+    clearAutoAiError("m3");
+    clearAutoAiError("m3");
+    window.removeEventListener(AI_AUTO_EVENT, on);
+    expect(autoAiError("m3")).toBe("правка упала");
+    expect(seen).toEqual([{ id: "m3", op: "ai", busy: false }]);
   });
 });

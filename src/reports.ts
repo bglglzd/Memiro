@@ -103,6 +103,14 @@ export function setAutoAiState(d: AiAutoDetail): void {
   if (d.error) autoErrors.set(k, d.error);
 }
 
+/// Ручной запрос к ИИ по встрече прошёл: прежняя ошибка фонового ИИ
+/// (заголовок/итоги) больше не актуальна — убрать её и с экрана встречи.
+export function clearAutoAiError(id: string, op = "ai"): void {
+  if (autoErrors.delete(`${id}\u0000${op}`)) {
+    window.dispatchEvent(new CustomEvent(AI_AUTO_EVENT, { detail: { id, op, busy: false } }));
+  }
+}
+
 /// Ошибки фонового ИИ по встрече, которые ещё актуальны (без удаления: экран
 /// встречи может смонтироваться повторно).
 export function autoAiError(id: string): string {
