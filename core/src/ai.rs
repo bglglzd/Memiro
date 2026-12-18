@@ -60,6 +60,38 @@ pub struct HttpChatBackend {
     config: AiConfig,
     /// Модель, которой реально отвечает сервер (после авто-выбора/подмены).
     model: std::sync::Mutex<Option<String>>,
+    /// Сколько ждать ответа на один запрос (`AI_TIMEOUT`).
+    timeout: std::time::Duration,
+}
+
+/// Предел ожидания одного ответа ИИ-сервера. Медленный сервер отвечает
+/// минутами (итоги длинной встречи — до ~3 мин на запрос), но без предела
+/// пропавший ответ навсегда оставлял бы «Подвожу итоги…» без ошибки.
+pub const AI_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// Истёк ли предел ожидания: по виду ошибки, не по тексту (на Windows текст
+/// системный и локализованный — «Попытка установить соединение…»).
+fn is_timeout_io(e: &std::io::Error) -> bool {
+    matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock)
+}
+
+/// Сервер не ответил вовремя. Не сюда: не удалось соединиться
+/// (`ConnectionFailed` — сервер выключен) и ответ со статусом (HTTP 504).
+fn is_response_timeout(e: &ureq::Error) -> bool {
+    match e {
+        ureq::Error::Transport(t) if t.kind() == ureq::ErrorKind::Io => {
+            std::error::Error::source(t)
+                .and_then(|s| s.downcast_ref::<std::io::Error>())
+                .is_some_and(is_timeout_io)
+        }
+        _ => false,
+    }
+}
+
+fn timeout_err(timeout: std::time::Duration) -> AppError {
+    let secs = timeout.as_secs();
+    let limit = if secs >= 60 { format!("{} мин", secs / 60) } else { format!("{secs} с") };
+    AppError::Http(format!("сервер ИИ не ответил за {limit}"))
 }
 
 /// Модели, которые отдаёт OpenAI-совместимый сервер (`GET {base}/models`).
@@ -198,7 +230,13 @@ pub fn strip_think(s: &str) -> String {
 
 impl HttpChatBackend {
     pub fn new(config: AiConfig) -> Self {
-        Self { config, model: std::sync::Mutex::new(None) }
+        Self { config, model: std::sync::Mutex::new(None), timeout: AI_TIMEOUT }
+    }
+
+    /// Другой предел ожидания ответа (тесты).
+    pub fn with_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.timeout = timeout;
+        self
     }
 
     /// Модель, которой реально шли запросы (после авто-выбора), если менялась.
@@ -235,12 +273,24 @@ impl HttpChatBackend {
             ]
         });
         let resp = ureq::post(&url)
+            .timeout(self.timeout)
             .set("Authorization", &format!("Bearer {}", self.config.api_key))
             .set("Content-Type", "application/json")
             .send_json(body)
-            .map_err(http_err)?;
-        let value: serde_json::Value =
-            resp.into_json().map_err(|e| AppError::Http(e.to_string()))?;
+            .map_err(|e| {
+                if is_response_timeout(&e) {
+                    timeout_err(self.timeout)
+                } else {
+                    http_err(e)
+                }
+            })?;
+        let value: serde_json::Value = resp.into_json().map_err(|e| {
+            if is_timeout_io(&e) {
+                timeout_err(self.timeout)
+            } else {
+                AppError::Http(e.to_string())
+            }
+        })?;
         let content = value
             .get("choices")
             .and_then(|c| c.get(0))
@@ -886,6 +936,51 @@ mod tests {
             }
         }
         String::from_utf8_lossy(&data).to_string()
+    }
+
+    #[test]
+    fn silent_server_times_out_with_clear_error() {
+        // Сервер принял запрос и молчит: без предела клиент ждал бы вечно.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let _ = read_request(&mut stream);
+                thread::sleep(std::time::Duration::from_secs(6));
+            }
+        });
+        let cfg = AiConfig {
+            base_url: format!("http://127.0.0.1:{port}"),
+            api_key: "k".into(),
+            model: "m".into(),
+        };
+        let b = HttpChatBackend::new(cfg).with_timeout(std::time::Duration::from_secs(1));
+        let t = std::time::Instant::now();
+        let err = b.chat("s", "u").unwrap_err().to_string();
+        assert!(t.elapsed() < std::time::Duration::from_secs(4), "{:?}", t.elapsed());
+        assert!(err.contains("сервер ИИ не ответил за 1 с"), "{err}");
+    }
+
+    #[test]
+    fn timeout_message_names_minutes() {
+        assert_eq!(timeout_err(AI_TIMEOUT).to_string(), AppError::Http("сервер ИИ не ответил за 10 мин".into()).to_string());
+        // Вид ошибки, а не текст: локализованное сообщение Windows тоже таймаут.
+        let win = std::io::Error::new(std::io::ErrorKind::TimedOut, "Попытка установить соединение была безуспешной");
+        assert!(is_timeout_io(&win));
+        assert!(!is_timeout_io(&std::io::Error::new(std::io::ErrorKind::ConnectionReset, "timed out")));
+    }
+
+    #[test]
+    fn refused_connection_is_not_reported_as_timeout() {
+        // Сервер выключен — это не «не ответил за 10 мин».
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let cfg = AiConfig {
+            base_url: format!("http://127.0.0.1:{port}"),
+            api_key: "k".into(),
+            model: "m".into(),
+        };
+        let err = HttpChatBackend::new(cfg).chat("s", "u").unwrap_err().to_string();
+        assert!(!err.contains("не ответил"), "{err}");
     }
 
     fn spawn_mock_server(content: &str) -> String {

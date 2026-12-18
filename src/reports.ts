@@ -81,4 +81,47 @@ export interface AiAutoDetail {
   busy: boolean;
   label?: string;
   error?: string;
+  /// Какая фоновая операция: "ai" — заголовок/итоги, "correct" — правка текста.
+  op?: string;
+}
+
+/// Идущая сейчас фоновая работа ИИ по встречам (по операциям: правка текста и
+/// заголовок/итоги идут параллельно): панель, открывшаяся уже после события
+/// «занят» (первая расшифровка, медленный сервер), видит её при монтировании.
+const autoBusy = new Map<string, AiAutoDetail>();
+/// Последняя ошибка фонового ИИ по операции: встреча могла быть закрыта, когда
+/// сервер не ответил. Держится до следующего запуска той же операции.
+const autoErrors = new Map<string, string>();
+const opKey = (d: AiAutoDetail) => `${d.id}\u0000${d.op ?? ""}`;
+
+export function setAutoAiState(d: AiAutoDetail): void {
+  const k = opKey(d);
+  if (d.busy) {
+    autoBusy.set(k, d);
+    autoErrors.delete(k);
+  } else autoBusy.delete(k);
+  if (d.error) autoErrors.set(k, d.error);
+}
+
+/// Ручной запрос к ИИ по встрече прошёл: прежняя ошибка фонового ИИ
+/// (заголовок/итоги) больше не актуальна — убрать её и с экрана встречи.
+export function clearAutoAiError(id: string, op = "ai"): void {
+  if (autoErrors.delete(`${id}\u0000${op}`)) {
+    window.dispatchEvent(new CustomEvent(AI_AUTO_EVENT, { detail: { id, op, busy: false } }));
+  }
+}
+
+/// Ошибки фонового ИИ по встрече, которые ещё актуальны (без удаления: экран
+/// встречи может смонтироваться повторно).
+export function autoAiError(id: string): string {
+  const out: string[] = [];
+  for (const [k, e] of autoErrors) if (k.startsWith(`${id}\u0000`)) out.push(e);
+  return out.join("\n");
+}
+
+/// Идёт ли сейчас фоновый ИИ по встрече (последняя начатая из идущих операций).
+export function autoAiState(id: string): AiAutoDetail | null {
+  let last: AiAutoDetail | null = null;
+  for (const [k, d] of autoBusy) if (k.startsWith(`${id}\u0000`)) last = d;
+  return last;
 }

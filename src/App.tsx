@@ -17,6 +17,7 @@ import type { UpdateInfo } from "./updater";
 import { UpdateDialog } from "./components/UpdateDialog";
 import type { MeetingPatch } from "./components/MeetingEditDialog";
 import { runAutoAi, runAutoCorrect, titleIsAuto } from "./aiauto";
+import { logError, logTrail } from "./log";
 import { AI_MODEL_EVENT, syncServerModel } from "./aimodel";
 import type { AiModelChange } from "./aimodel";
 import { useAppMenu } from "./appmenu";
@@ -241,27 +242,41 @@ export default function App() {
       setTrans((t) => ({ ...t, [id]: { running: true, percent: 0 } }));
       try {
         await api.transcribe(id, getSettings().whisper, speakerCount, soloFlag, totalVoices);
-        setTrans((t) => ({
-          ...t,
-          [id]: { running: false, percent: 100, doneToken: (t[id]?.doneToken ?? 0) + 1 },
-        }));
-        await refresh();
-        // Текст остаётся таким, каким его распознал движок (фоновое
-        // уточнение не запускается). ИИ-корректура — только если её включили.
-        void runAutoCorrect(id);
-        // ИИ сам придумывает заголовок и подводит итоги (если подключён).
-        const m = await api.getMeeting(id).catch(() => null);
-        if (m) {
-          void runAutoAi(m).then((changed) => {
-            if (changed) void refresh();
-          });
-        }
       } catch (e) {
         setTrans((t) => ({
           ...t,
           [id]: { running: false, percent: 0, error: String(e) },
         }));
+        return;
       }
+      setTrans((t) => ({
+        ...t,
+        [id]: { running: false, percent: 100, doneToken: (t[id]?.doneToken ?? 0) + 1 },
+      }));
+      // Шаги после расшифровки пишутся в 3uxo.log: если ИИ не сработал, по
+      // логу видно, на каком шаге всё остановилось. Обновление списка не
+      // держит ИИ: шаги идут независимо от него.
+      const tag = `after transcribe ${id}`;
+      logTrail(`${tag}: start`);
+      const refreshed = refresh().catch((e) => logError(`${tag}: refresh`, e));
+      // Текст остаётся таким, каким его распознал движок (фоновое
+      // уточнение не запускается). ИИ-корректура — только если её включили.
+      void runAutoCorrect(id);
+      // ИИ сам придумывает заголовок и подводит итоги (если подключён).
+      const m = await api.getMeeting(id).catch((e) => {
+        logError(`${tag}: get meeting`, e);
+        return null;
+      });
+      if (m) {
+        void runAutoAi(m)
+          .then((changed) => {
+            if (changed) return refresh();
+          })
+          .catch((e) => logError(`${tag}: auto ai`, e));
+      } else {
+        logTrail(`${tag}: meeting not found, AI skipped`);
+      }
+      await refreshed;
     },
     [refresh],
   );

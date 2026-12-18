@@ -3,6 +3,12 @@
 All notable changes to Memiro AI. Versions follow [Semantic Versioning](https://semver.org/);
 installers for every version are on [GitHub Releases](https://github.com/bglglzd/Memiro/releases).
 
+## [0.16.3] — 2026-12-18
+
+### Fixed
+- **A slow or silent AI server no longer leaves the meeting without a title and summary and without an error.** Memiro now waits up to 10 minutes for each AI answer; after that the meeting shows «сервер ИИ не ответил за 10 мин» instead of waiting forever (if the meeting was closed, the error is shown when it is opened). Naming and the summary after transcription also no longer wait for the meeting list to refresh.
+- **The steps of AI after transcription are written to the app log** (start, title, summary, or why they were skipped — meeting id only, never its text), so a meeting left without an automatic title can be traced in «Копировать лог».
+
 ## [0.16.2] — 2026-12-16
 
 ### Fixed

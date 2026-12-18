@@ -36,7 +36,7 @@ import { humanDuration } from "../util";
 import { WAVE_BUCKETS } from "../waveform";
 import type { WaveSource, WaveTrack } from "../waveform";
 import { mergeSpeakers, newSpeakerId, reassignSegment, renumberSpeakers } from "../speakers";
-import { AI_AUTO_EVENT, REPORT_META, REPORTS_EVENT } from "../reports";
+import { AI_AUTO_EVENT, REPORT_META, REPORTS_EVENT, autoAiError } from "../reports";
 import type { AiAutoDetail } from "../reports";
 import { applyPolicy } from "../profanity";
 import { findGaps, insertSegments, newSegmentAfter, newSegmentAt, setSegmentText, speakerNear } from "../transcriptedit";
@@ -239,7 +239,7 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved, co
     setTime(0);
     setPlaying(false);
     setError("");
-    setAiError("");
+    setAiError(autoAiError(meeting.id));
     setEditing(false);
     setDraft(null);
     setLbls(getLabels(meeting.id));
@@ -294,8 +294,9 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved, co
     const on = (e: Event) => {
       const d = (e as CustomEvent<AiAutoDetail>).detail;
       if (d.id !== meeting.id) return;
-      if (d.error) setAiError(d.error);
-      else if (d.busy) setAiError("");
+      setAiError(autoAiError(d.id) || (d.error ?? ""));
+      // Автоправка упала посреди пачек (таймаут): прогресс больше не придёт.
+      if (d.op === "correct" && !d.busy && d.error) setAiFix((a) => ({ ...a, running: false }));
     };
     window.addEventListener(AI_AUTO_EVENT, on);
     return () => window.removeEventListener(AI_AUTO_EVENT, on);

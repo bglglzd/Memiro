@@ -56,6 +56,14 @@ export function logInfo(msg: string): void {
   log("info", msg);
 }
 
+/// Шаг фоновой работы, который нужен в `3uxo.log` и при успехе: по таким
+/// строкам видно, где остановилась цепочка (например, ИИ после расшифровки).
+/// Только id и флаги — текст встречи сюда не писать.
+export function logTrail(msg: string): void {
+  log("info", msg);
+  persist(msg);
+}
+
 export function logError(context: string, e: unknown): void {
   log("error", `${context}: ${stringifyErr(e)}`);
 }
