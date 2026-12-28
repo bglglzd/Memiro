@@ -39,6 +39,10 @@ pub const PARAKEET: &str = "parakeet-tdt-0.6b-v3";
 /// Файлы модели Parakeet в её каталоге.
 pub const PARAKEET_FILES: &[&str] =
     &["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"];
+/// Веса encoder отдельным файлом: в архиве с 25.12.2026 `encoder.int8.onnx`
+/// (~42 МБ) ссылается на него. В прежнем архиве файла нет — веса внутри
+/// `encoder.int8.onnx` (~650 МБ), такие установки остаются рабочими.
+pub const PARAKEET_WEIGHTS: &str = "encoder.int8.weights";
 
 /// Каталог модели Parakeet.
 pub fn parakeet_dir(data_dir: &Path) -> PathBuf {
@@ -47,13 +51,16 @@ pub fn parakeet_dir(data_dir: &Path) -> PathBuf {
 
 /// Скачана ли модель Parakeet целиком.
 pub fn parakeet_present(data_dir: &Path) -> bool {
-    let dir = parakeet_dir(data_dir);
-    PARAKEET_FILES
-        .iter()
-        .all(|f| std::fs::metadata(dir.join(f)).map(|m| m.len() > 0).unwrap_or(false))
-        && std::fs::metadata(dir.join("encoder.int8.onnx"))
-            .map(|m| m.len() > 100_000_000)
-            .unwrap_or(false)
+    parakeet_complete(&parakeet_dir(data_dir))
+}
+
+/// Все ли файлы модели Parakeet лежат в каталоге `dir`. Encoder вместе с весами
+/// (внутри него или отдельным файлом) — сотни мегабайт; меньше — оборванная
+/// закачка или encoder без своих весов.
+pub fn parakeet_complete(dir: &Path) -> bool {
+    let size = |f: &str| std::fs::metadata(dir.join(f)).map(|m| m.len()).unwrap_or(0);
+    PARAKEET_FILES.iter().all(|f| size(f) > 0)
+        && size("encoder.int8.onnx") + size(PARAKEET_WEIGHTS) > 100_000_000
 }
 
 /// Языки Parakeet v3 (25 европейских). Для остальных — Whisper.
@@ -248,6 +255,7 @@ pub fn status(data_dir: &Path) -> Vec<ModelInfo> {
             bytes: if pk {
                 PARAKEET_FILES
                     .iter()
+                    .chain([&PARAKEET_WEIGHTS])
                     .filter_map(|f| std::fs::metadata(parakeet_dir(data_dir).join(f)).ok())
                     .map(|m| m.len())
                     .sum()
@@ -302,6 +310,20 @@ mod tests {
             std::fs::write(pd.join(f), b"x").unwrap();
         }
         assert!(!parakeet_present(dir.path()), "маленький encoder — оборванная закачка");
+        // Веса отдельным файлом (архив с 25.12.2026) — модель целая.
+        let sized = |f: &str, len: u64| {
+            std::fs::File::create(pd.join(f)).unwrap().set_len(len).unwrap();
+        };
+        sized("encoder.int8.onnx", 42_000_000);
+        assert!(!parakeet_present(dir.path()), "encoder без своих весов");
+        sized(PARAKEET_WEIGHTS, 110_000_000);
+        assert!(parakeet_present(dir.path()));
+        let pk = status(dir.path()).into_iter().find(|m| m.id == PARAKEET).unwrap();
+        assert!(pk.installed && pk.bytes > 152_000_000, "веса входят в размер");
+        // Прежний архив: веса внутри encoder, отдельного файла нет.
+        std::fs::remove_file(pd.join(PARAKEET_WEIGHTS)).unwrap();
+        sized("encoder.int8.onnx", 110_000_000);
+        assert!(parakeet_present(dir.path()));
         delete_whisper(dir.path(), PARAKEET).unwrap();
         assert!(!pd.exists());
         delete_whisper(dir.path(), "base").unwrap();

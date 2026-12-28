@@ -2,7 +2,7 @@
 //!
 //! 25 европейских языков (русский в том числе) с пунктуацией и регистром;
 //! на обычном CPU в разы быстрее Whisper и не выдумывает текст на тишине.
-//! Модель — экспорт sherpa-onnx (encoder/decoder/joiner + tokens) с GitHub,
+//! Модель — экспорт sherpa-onnx (encoder с весами/decoder/joiner + tokens) с GitHub,
 //! качается один раз архивом `.tar.bz2` (~490 МБ).
 //!
 //! Конвейер: log-mel признаки NeMo ([`crate::nemo_mel`]) → encoder (шаг 80 мс)
@@ -17,7 +17,9 @@ use ort::session::Session;
 use ort::value::Tensor;
 
 use crate::error::{AppError, AppResult};
-use crate::models::{parakeet_dir, parakeet_present, PARAKEET_FILES};
+use crate::models::{
+    parakeet_complete, parakeet_dir, parakeet_present, PARAKEET_FILES, PARAKEET_WEIGHTS,
+};
 use crate::transcriber::Transcriber;
 use crate::transcript::Segment;
 
@@ -97,7 +99,6 @@ pub fn ensure_model(data_dir: &Path, on_progress: &dyn Fn(f32)) -> AppResult<()>
         last: -1.0,
     };
     let mut archive = tar::Archive::new(bzip2::read::BzDecoder::new(reader));
-    let mut found = 0usize;
     for entry in archive.entries().map_err(err)? {
         while let Ok(f) = rx.try_recv() {
             on_progress(f);
@@ -107,16 +108,15 @@ pub fn ensure_model(data_dir: &Path, on_progress: &dyn Fn(f32)) -> AppResult<()>
         let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
             continue;
         };
-        if PARAKEET_FILES.contains(&name.as_str()) {
+        if PARAKEET_FILES.contains(&name.as_str()) || name == PARAKEET_WEIGHTS {
             let mut out = std::fs::File::create(tmp.join(&name))?;
             std::io::copy(&mut entry, &mut out)?;
-            found += 1;
         }
     }
     while let Ok(f) = rx.try_recv() {
         on_progress(f);
     }
-    if found < PARAKEET_FILES.len() {
+    if !parakeet_complete(&tmp) {
         let _ = std::fs::remove_dir_all(&tmp);
         return Err(AppError::Http("download parakeet: архив неполный".into()));
     }
