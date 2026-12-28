@@ -5,6 +5,8 @@ installers for every version are on [GitHub Releases](https://github.com/bglglzd
 
 ## [Unreleased]
 
+## [0.16.4] — 2026-12-29
+
 ### Fixed
 - **Parakeet can be downloaded and used again on a new installation.** The publisher repackaged the model on 25 December 2026 and moved the encoder weights to a separate file, which Memiro did not unpack, so transcription failed with «External data path validation failed». Memiro now takes the weights file too; models downloaded earlier keep working and are not downloaded again.
 
