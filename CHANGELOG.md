@@ -3,6 +3,14 @@
 All notable changes to Memiro AI. Versions follow [Semantic Versioning](https://semver.org/);
 installers for every version are on [GitHub Releases](https://github.com/bglglzd/Memiro/releases).
 
+## [Unreleased]
+
+### Fixed
+- **Parakeet can be downloaded and used again on a new installation.** The publisher repackaged the model on 25 December 2026 and moved the encoder weights to a separate file, which Memiro did not unpack, so transcription failed with «External data path validation failed». Memiro now takes the weights file too; models downloaded earlier keep working and are not downloaded again.
+
+### Security
+- Updated the Linux D-Bus library `zbus` to 5.19.1 and 6.9.0 (RUSTSEC-2026-0724: one malformed message could cut a program off from D-Bus).
+
 ## [0.16.3] — 2026-12-18
 
 ### Fixed
