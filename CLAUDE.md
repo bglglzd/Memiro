@@ -450,7 +450,7 @@ npm run tauri dev -- --features whisper,diarize,opus,parakeet   # полное �
 
 ```bash
 gh pr create --base main --head <branch> --title "..." --body "..."
-gh pr merge <N> --squash --delete-branch
+gh pr merge <N> --squash   # ветку после слияния оставляем, не удаляем
 gh run list --workflow=ci.yml --branch <branch> --limit 1 --json databaseId --jq '.[0].databaseId'
 gh run view <id> --json conclusion --jq .conclusion         # проверка результата
 gh run list --workflow=release.yml --limit 3
