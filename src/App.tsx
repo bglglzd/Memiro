@@ -25,7 +25,8 @@ import { BugReportModal } from "./components/BugReportModal";
 import { MacSetup, macSetupPending } from "./components/MacSetup";
 import { BUG_REPORT_EVENT } from "./bugreport";
 import type { BugDraft } from "./bugreport";
-import { isMac } from "./platform";
+import { isMac, platform } from "./platform";
+import { useWindowHotkey } from "./hotkey";
 import { openSettings, SETTINGS_OPEN_EVENT } from "./navigation";
 import type { SettingsTab } from "./navigation";
 import { Info, Menu as MenuIcon, ShieldCheck, TriangleAlert, X } from "lucide-react";
@@ -180,7 +181,14 @@ export default function App() {
   // (бэкенд по умолчанию ставит Ctrl+Shift+R) и конфиг авто-записи звонков.
   useEffect(() => {
     const s = getSettings();
-    api.updateHotkey(s.hotkey).catch(() => {});
+    api
+      .updateHotkey(s.hotkey)
+      .catch(() => {})
+      .then(() => {
+        // Linux, Wayland: согласие дано раньше, система второй раз не спросит.
+        if (platform === "linux" && s.hotkey && s.hotkeyEverywhere) return api.hotkeyEverywhere(true);
+      })
+      .catch(() => {});
     api.setNotifications(s.notifications).catch(() => {});
     api
       .setAutorecord(
@@ -192,6 +200,8 @@ export default function App() {
       )
       .catch(() => {});
   }, []);
+
+  useWindowHotkey();
 
   useAppMenu("solo", () => {
     if (!recording) void handleStart(true);

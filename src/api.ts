@@ -319,6 +319,13 @@ export const api = {
   updateHotkey: (accelerator: string | null): Promise<void> =>
     inv("update_hotkey", { accelerator: accelerator || null }),
 
+  /// Linux, Wayland: кто ловит клавишу; нажатие, пойманное окном Memiro;
+  /// включить/выключить клавишу из любых окон (первый раз спросит система).
+  hotkeyStatus: (): Promise<import("./types").HotkeyStatus> => inv("hotkey_status"),
+  hotkeyPressed: (): Promise<void> => inv("hotkey_pressed"),
+  hotkeyEverywhere: (enabled: boolean): Promise<import("./types").HotkeyStatus> =>
+    inv("hotkey_everywhere", { enabled }),
+
   /// Обновить конфиг авто-записи звонков (фоновый монитор аудио-сессий).
   setAutorecord: (
     enabled: boolean,
@@ -367,7 +374,7 @@ export const api = {
     inv("system_audio_access", { request }),
 
   /// ОС, её версия и архитектура — для отчёта об ошибке.
-  systemInfo: (): Promise<{ os: string; os_version: string; arch: string; wayland?: boolean }> =>
+  systemInfo: (): Promise<{ os: string; os_version: string; arch: string }> =>
     inv("system_info"),
 
   /// macOS: статус разрешений (микрофон, звук собеседников).

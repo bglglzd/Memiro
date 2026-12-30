@@ -3,7 +3,7 @@ import { Bug, Ellipsis, FolderPlus, Import, Merge, Search, Settings, X } from "l
 import type { Collection, Meeting, TranscribeState } from "../types";
 import { mergeOrder, toggleSelected } from "../library";
 import { getTheme, setTheme } from "../theme";
-import { useHotkeyLimited } from "../hotkey";
+import { useHotkeyStatus } from "../hotkey";
 import { RecordButton } from "./RecordButton";
 import { MeetingList } from "./MeetingList";
 import { Menu, MenuItem, MenuSeparator } from "./Menu";
@@ -75,7 +75,7 @@ export function Sidebar(p: Props) {
   };
 
   const [hotkey, setHotkey] = useState(() => getSettings().hotkey);
-  const hotkeyLimited = useHotkeyLimited();
+  const hotkeyStatus = useHotkeyStatus();
   useEffect(() => {
     const on = () => setHotkey(getSettings().hotkey);
     window.addEventListener(SETTINGS_EVENT, on);
@@ -113,7 +113,7 @@ export function Sidebar(p: Props) {
       recording={p.recording}
       paused={p.paused}
       elapsed={p.elapsed}
-      hotkey={hotkeyLimited ? "" : formatAccel(hotkey)}
+      hotkey={formatAccel(hotkeyStatus.mode === "portal" ? (hotkeyStatus.trigger ?? "") : hotkey)}
       onStart={p.onStart}
       onStartNote={p.onStartNote}
       onStop={p.onStop}

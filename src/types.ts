@@ -155,12 +155,24 @@ export interface AiCheck {
   error?: string | null;
 }
 
+/// Кто ловит клавишу записи (`hotkey_status`, событие `hotkey-changed`).
+export interface HotkeyStatus {
+  /// global — система, из любого окна; window — только окно Memiro;
+  /// portal — портал рабочего стола, из любого окна.
+  mode: "global" | "window" | "portal";
+  portal: "unknown" | "ready" | "asking" | "denied" | "blocked" | "unavailable" | "failed";
+  /// Сочетание, назначенное системой (режим portal).
+  trigger: string | null;
+}
+
 export interface AppSettings {
   ai: AiConfig;
   whisper: WhisperConfig;
   /// Глобальная горячая клавиша старт/стоп записи (акселератор Tauri,
   /// напр. "Ctrl+Shift+R"). Пусто — хоткей выключен.
   hotkey: string;
+  /// Linux, Wayland: клавиша из любых окон через портал рабочего стола.
+  hotkeyEverywhere?: boolean;
   autoRecord: AutoRecordConfig;
   aiAuto: AiAutoConfig;
   /// Системные уведомления о старте/стоп записи. На macOS по умолчанию выкл —
