@@ -46,9 +46,26 @@ fn transcribes_russian_fixture_and_reuses_the_model() {
     let segs = asr.transcribe_file(&wav, &|_, _| {}).unwrap();
     let text = segs.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ").to_lowercase();
     println!("{text}");
-    let hits = ["запись", "проверяем", "импорт", "распознавание", "сохранение", "текста"]
+    assert!(hits(&text) >= 5, "{text}");
+
+    // Та же запись, но в 50 раз тише (как издалека) и без паузы в начале.
+    let quiet: Vec<f32> = hound::WavReader::open(&wav)
+        .unwrap()
+        .into_samples::<i16>()
+        .map(|s| (s.unwrap() / 50) as f32 / 32768.0)
+        .skip_while(|v| v.abs() < 0.001)
+        .collect();
+    let segs = asr.transcribe_samples(&quiet).unwrap();
+    let text = segs.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ").to_lowercase();
+    println!("{text}");
+    assert!(hits(&text) >= 5, "тихая запись: {text}");
+    assert!(segs[0].start_secs < 0.5, "время без добавленной тишины: {}", segs[0].start_secs);
+    assert!(segs.last().unwrap().end_secs <= quiet.len() as f64 / 16_000.0 + 0.2);
+}
+
+fn hits(text: &str) -> usize {
+    ["запись", "проверяем", "импорт", "распознавание", "сохранение", "текста"]
         .iter()
         .filter(|w| text.contains(**w))
-        .count();
-    assert!(hits >= 5, "{text}");
+        .count()
 }

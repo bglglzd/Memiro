@@ -102,6 +102,20 @@ pub fn pick_language(language: Option<&str>, allowed: &[String]) -> &'static str
         .unwrap_or("ru")
 }
 
+/// Тишина до и после записи, отсчётов (0,5 с): иначе движок теряет слово,
+/// с которого запись начинается без паузы.
+const EDGE: usize = SR / 2;
+
+/// Во сколько раз усилить запись с таким пиком. Тихую речь (дальний микрофон)
+/// движок принимает за тишину; обычную громкость не трогаем.
+fn quiet_gain(peak: f32) -> f32 {
+    if peak > 0.0 && peak < 0.25 {
+        (0.7 / peak).min(30.0)
+    } else {
+        1.0
+    }
+}
+
 pub struct TinyAsrTranscriber {
     models: Models,
     lang: &'static str,
@@ -127,27 +141,37 @@ impl TinyAsrTranscriber {
         wav_path: &Path,
         on_progress: &dyn Fn(usize, usize),
     ) -> AppResult<Vec<Segment>> {
-        let reader = hound::WavReader::open(wav_path).map_err(|e| AppError::Audio(e.to_string()))?;
+        let open = || hound::WavReader::open(wav_path).map_err(|e| AppError::Audio(e.to_string()));
+        let mut peak = 0f32;
+        for s in open()?.into_samples::<i16>() {
+            let v = s.map_err(|e| AppError::Audio(e.to_string()))?;
+            peak = peak.max((v as f32 / 32768.0).abs());
+        }
+        let reader = open()?;
         let total = reader.duration() as usize;
         let samples = reader
             .into_samples::<i16>()
             .map(|s| s.map(|v| v as f32 / 32768.0).map_err(|e| AppError::Audio(e.to_string())));
-        self.run(samples, total, on_progress)
+        self.run(samples, total, quiet_gain(peak), on_progress)
     }
 
     /// Расшифровка отрывка (16 кГц моно f32) в реплики со временем от его начала.
     pub fn transcribe_samples(&self, samples: &[f32]) -> AppResult<Vec<Segment>> {
-        self.run(samples.iter().map(|v| Ok(*v)), samples.len(), &|_, _| {})
+        let peak = samples.iter().fold(0f32, |p, v| p.max(v.abs()));
+        self.run(samples.iter().map(|v| Ok(*v)), samples.len(), quiet_gain(peak), &|_, _| {})
     }
 
     fn run(
         &self,
-        mut samples: impl Iterator<Item = AppResult<f32>>,
+        samples: impl Iterator<Item = AppResult<f32>>,
         total: usize,
+        gain: f32,
         on_progress: &dyn Fn(usize, usize),
     ) -> AppResult<Vec<Segment>> {
         let mut t = Transcription::new(&self.models, self.lang, DEFAULT_BEAM).map_err(err)?;
         let total_secs = total.div_ceil(SR);
+        let edge = || std::iter::repeat_n(0f32, EDGE).map(Ok);
+        let mut samples = edge().chain(samples.map(|s| s.map(|v| v * gain))).chain(edge());
         let mut words: Vec<Word> = Vec::new();
         let mut done = 0usize;
         loop {
@@ -172,6 +196,12 @@ impl TinyAsrTranscriber {
         }
         if total_secs > 0 {
             on_progress(total_secs, total_secs);
+        }
+        // Время слов — от начала записи, без добавленной тишины.
+        let shift = EDGE as f32 / SR as f32;
+        for w in &mut words {
+            w.start = (w.start - shift).max(0.0);
+            w.end = (w.end - shift).max(w.start);
         }
         Ok(words_to_segments(&words, total as f64 / SR as f64))
     }
@@ -232,6 +262,15 @@ mod tests {
         assert_eq!(s[1].start_secs as f32, 1.9);
         assert!(s[2].end_secs <= 6.0);
         assert!(words_to_segments(&[], 1.0).is_empty());
+    }
+
+    #[test]
+    fn only_quiet_recordings_are_amplified() {
+        assert_eq!(quiet_gain(0.0), 1.0);
+        assert_eq!(quiet_gain(0.25), 1.0);
+        assert_eq!(quiet_gain(0.9), 1.0);
+        assert!((quiet_gain(0.1) - 7.0).abs() < 1e-4);
+        assert_eq!(quiet_gain(0.001), 30.0);
     }
 
     #[test]
