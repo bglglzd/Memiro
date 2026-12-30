@@ -212,8 +212,8 @@ async function transcribe(engine, name) {
   const text = transcript.segments.map((segment) => segment.text).join(" ");
   const words = new Set(text.toLocaleLowerCase("ru").match(/\p{L}+/gu));
   assert.ok(EXPECTED.filter((word) => words.has(word)).length >= 5, `${name}: ${text}`);
-  const backend = readFileSync(path.join(appData, "3uxo.log"), "utf8").split("\n").filter((line) => line.includes("transcribe start")).pop() ?? "";
-  assert.ok(backend.includes(`model=${ENGINES[engine].id}`), `Engine in the app log: ${backend}`);
+  const backend = readFileSync(path.join(appData, "3uxo.log"), "utf8").split(/\r?\n/).filter((line) => line.includes("transcribe: model ")).pop() ?? "";
+  assert.ok(backend.endsWith(`transcribe: model ${ENGINES[engine].id}`), `Engine in the app log: ${backend}`);
   writeFileSync(path.join(output, `transcript-${name.replace(/[^a-z]+/gi, "-")}.json`), JSON.stringify(transcript, null, 2));
   check(`${name}: Russian recording transcribed`, { text, seconds: (Date.now() - started) / 1000, log: backend.trim() });
 }
