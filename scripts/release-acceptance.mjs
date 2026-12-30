@@ -181,8 +181,8 @@ async function choose(engine) {
     return "ok";`);
   const started = Date.now();
   await until(`${title} download`, 900, async () => (await installedModels()).includes(id));
-  const selected = await page(`return JSON.parse(localStorage.getItem("3uxo.settings")).whisper.model`);
-  assert.equal(selected, id);
+  const selected = await page(`return document.querySelector('[role="radiogroup"] .cell input[name=whisper-model]:checked')?.closest(".cell").innerText.trim() ?? ""`);
+  assert.ok(selected.startsWith(title), `Selected engine: ${selected}`);
   check(`${title} chosen and downloaded in Settings`, { seconds: (Date.now() - started) / 1000, models: await installedModels() });
 }
 
