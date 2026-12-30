@@ -14,6 +14,7 @@ import { isMac, platform } from "../platform";
 import { openBugReport } from "../bugreport";
 import { CopyLogButton } from "./CopyLogButton";
 import { HotkeyCapture } from "./HotkeyCapture";
+import { useHotkeyLimited } from "../hotkey";
 import { ModelsManager } from "./ModelsManager";
 import { MacPermissions } from "./MacPermissions";
 import { MemiroMark } from "./MemiroMark";
@@ -140,13 +141,20 @@ function RecPage({ s, save }: PageProps) {
     setProc("");
     if (name && !a.apps.includes(name)) ar({ apps: [...a.apps, name] });
   };
-  // Звонки распознаются по аудио-сессиям Windows; на Mac раздел скрыт.
+  // Звонки распознаются по аудио-сессиям Windows; на Mac и Linux раздел скрыт.
   const canDetect = platform === "windows";
   const on = a.enabled && canDetect;
+  const hotkeyLimited = useHotkeyLimited();
 
   return (
     <>
-      <Group foot={`Сочетание работает из любого окна: первое нажатие начинает запись, второе останавливает. То же — в значке ${isMac ? "в строке меню" : "в трее"}.`}>
+      <Group
+        foot={
+          hotkeyLimited
+            ? "В сеансе Wayland (обычный вход в Linux) сочетание из других окон не срабатывает. Начинайте и останавливайте запись кнопкой в Memiro или через значок в трее."
+            : `Сочетание работает из любого окна: первое нажатие начинает запись, второе останавливает. То же — в значке ${isMac ? "в строке меню" : "в трее"}.`
+        }
+      >
         <Cell title="Начать и остановить запись">
           <HotkeyCapture value={s.hotkey} onChange={(v) => save((p) => ({ ...p, hotkey: v }))} />
         </Cell>
@@ -171,17 +179,13 @@ function RecPage({ s, save }: PageProps) {
 
       {isMac && <MacPermissions onOpenSetup={() => window.dispatchEvent(new Event("memiro-mac-setup"))} />}
 
-      {!isMac && (
+      {canDetect && (
         <Group
           title="Автоматическая запись"
-          foot={
-            canDetect
-              ? "Memiro начинает запись, когда выбранное приложение занимает микрофон. Для звонков в браузере (Meet, Телемост) учитывается микрофон браузера."
-              : "Пока работает только в Windows: там Memiro видит, какое приложение занимает микрофон."
-          }
+          foot="Memiro начинает запись, когда выбранное приложение занимает микрофон. Для звонков в браузере (Meet, Телемост) учитывается микрофон браузера."
         >
           <Cell title="Записывать звонки сами">
-            <Switch on={on} disabled={!canDetect} onChange={(v) => ar({ enabled: v })} label="Записывать звонки сами" />
+            <Switch on={on} onChange={(v) => ar({ enabled: v })} label="Записывать звонки сами" />
           </Cell>
           {on && (
             <>
@@ -217,7 +221,7 @@ function RecPage({ s, save }: PageProps) {
         </Group>
       )}
 
-      {!isMac && on && (
+      {on && (
         <Group title="В каких приложениях">
           {AUTO_RECORD_APPS.map((app) => (
             <label className="cell check-cell" key={app.key}>

@@ -477,6 +477,8 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved, co
       setDraft(null);
       setNotice("");
       api.getTranscript(meeting.id).then(setSavedTranscript).catch(() => {});
+      // Отчёты по прежнему тексту убраны вместе с ним.
+      api.getReports(meeting.id).then(setReports).catch(() => {});
       api.hasVoiceAnalysis(meeting.id).then(setHasVoices).catch(() => {});
       api.voiceAnalysisTrack(meeting.id).then(setVoiceTrack).catch(() => {});
     }

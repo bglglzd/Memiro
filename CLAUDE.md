@@ -136,7 +136,8 @@ Windows, `#[cfg(windows)]`), `mac_recorder` (macOS: микрофон через 
 `3uxo.macsetup.done`, событие `memiro-mac-setup`) и `MacPermissions` в
 настройках. Уведомления на Mac по умолчанию выкл (`settings.notifications`,
 команды `set_notifications`/`test_notification`). Без доступа — запись с
-микрофона + `recording-warning`. Авто-запись на Mac скрыта (детектор — WASAPI).
+микрофона + `recording-warning`. Авто-запись на Mac и Linux скрыта (детектор — WASAPI). Глобальное сочетание в
+сеансе Wayland из чужих окон не работает (X11-захват) — интерфейс это говорит.
 **Подпись**: секреты `MACOS_CERT_P12`/`MACOS_CERT_PASSWORD` (самоподписанный,
 `scripts/make-macos-signing-cert.sh`) → `scripts/import-macos-signing-cert.sh` →
 `APPLE_SIGNING_IDENTITY`; стабильная подпись = разрешения не сбрасываются.

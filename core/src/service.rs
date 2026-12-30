@@ -162,6 +162,17 @@ pub fn meeting_dir(data_root: &Path, id: &str) -> PathBuf {
     data_root.join("meetings").join(id)
 }
 
+/// Папка существующей встречи для записи в неё. Сохранение её не создаёт:
+/// расшифровка или отчёт, дописанные уже после удаления встречи, не должны
+/// возвращать её тексты на диск.
+fn existing_meeting_dir(data_root: &Path, id: &str) -> AppResult<PathBuf> {
+    let dir = meeting_dir(data_root, id);
+    if !dir.is_dir() {
+        return Err(AppError::NotFound(format!("meeting {id}")));
+    }
+    Ok(dir)
+}
+
 /// Начинает запись: создаёт папку встречи и стартует первый сегмент.
 pub fn start_recording(
     recorder: &dyn Recorder,
@@ -174,7 +185,11 @@ pub fn start_recording(
     // Без метки — прежняя проверка (не страшно), поэтому ошибку не поднимаем.
     let _ = std::fs::write(dir.join(ALIGNED_MARK), b"");
     let (mic_path, system_path) = segment_paths(&dir, 0);
-    recorder.start(&mic_path, &system_path)?;
+    if let Err(error) = recorder.start(&mic_path, &system_path) {
+        // Встречи не будет — не оставляем за ней пустую папку.
+        let _ = std::fs::remove_dir_all(&dir);
+        return Err(error);
+    }
     Ok(ActiveRecording {
         id,
         dir,
@@ -469,8 +484,14 @@ pub fn import_to_meeting(
     let dir = meeting_dir(data_root, &id);
     std::fs::create_dir_all(&dir)?;
     let dst = dir.join("audio.wav");
-    crate::decode::decode_to_wav_16k_mono(src, &dst)?;
-    let duration_secs = wav_duration_secs(&dst)?;
+    let decoded = crate::decode::decode_to_wav_16k_mono(src, &dst).and_then(|()| wav_duration_secs(&dst));
+    let duration_secs = match decoded {
+        Ok(secs) => secs,
+        Err(error) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(error);
+        }
+    };
     let title = src
         .file_stem()
         .and_then(|s| s.to_str())
@@ -762,6 +783,7 @@ pub fn transcribe_to_file(
     let transcript = merge_tracks(mic, system);
     let json = serde_json::to_string_pretty(&transcript)?;
     std::fs::write(dir.join("transcript.json"), json)?;
+    retire_reports(data_root, id)?;
     Ok(transcript)
 }
 
@@ -779,6 +801,7 @@ pub fn transcribe_solo_to_file(
     let transcript = single_speaker(segs, crate::transcript::ME);
     let json = serde_json::to_string_pretty(&transcript)?;
     std::fs::write(dir.join("transcript.json"), json)?;
+    retire_reports(data_root, id)?;
     Ok(transcript)
 }
 
@@ -795,6 +818,7 @@ pub fn transcribe_single_to_file(
     let transcript = crate::transcript::single_speaker(segs, "spk0");
     let json = serde_json::to_string_pretty(&transcript)?;
     std::fs::write(dir.join("transcript.json"), json)?;
+    retire_reports(data_root, id)?;
     Ok(transcript)
 }
 
@@ -814,8 +838,7 @@ pub fn transcribe_meeting(
 /// Сохраняет уже готовую расшифровку в `transcript.json`.
 pub fn save_transcript(data_root: &Path, id: &str, transcript: &Transcript) -> AppResult<()> {
     validate_id(id)?;
-    let dir = meeting_dir(data_root, id);
-    std::fs::create_dir_all(&dir)?;
+    let dir = existing_meeting_dir(data_root, id)?;
     let json = serde_json::to_string_pretty(transcript)?;
     std::fs::write(dir.join("transcript.json"), json)?;
     Ok(())
@@ -836,8 +859,7 @@ pub fn load_transcript(data_root: &Path, id: &str) -> AppResult<Option<Transcrip
 /// Сохраняет выжимку встречи в файл `summary.md`.
 pub fn save_summary(data_root: &Path, id: &str, summary: &str) -> AppResult<()> {
     validate_id(id)?;
-    let dir = meeting_dir(data_root, id);
-    std::fs::create_dir_all(&dir)?;
+    let dir = existing_meeting_dir(data_root, id)?;
     std::fs::write(dir.join("summary.md"), summary)?;
     Ok(())
 }
@@ -855,8 +877,7 @@ pub fn load_summary(data_root: &Path, id: &str) -> AppResult<Option<String>> {
 /// Сохраняет литературный пересказ встречи в файл `literary.md`.
 pub fn save_literary(data_root: &Path, id: &str, text: &str) -> AppResult<()> {
     validate_id(id)?;
-    let dir = meeting_dir(data_root, id);
-    std::fs::create_dir_all(&dir)?;
+    let dir = existing_meeting_dir(data_root, id)?;
     std::fs::write(dir.join("literary.md"), text)?;
     Ok(())
 }
@@ -874,8 +895,7 @@ pub fn load_literary(data_root: &Path, id: &str) -> AppResult<Option<String>> {
 /// Сохраняет краткое резюме встречи в `brief.md`.
 pub fn save_brief(data_root: &Path, id: &str, text: &str) -> AppResult<()> {
     validate_id(id)?;
-    let dir = meeting_dir(data_root, id);
-    std::fs::create_dir_all(&dir)?;
+    let dir = existing_meeting_dir(data_root, id)?;
     std::fs::write(dir.join("brief.md"), text)?;
     Ok(())
 }
@@ -893,8 +913,7 @@ pub fn load_brief(data_root: &Path, id: &str) -> AppResult<Option<String>> {
 /// Сохраняет ИИ-анализ встречи в `analysis.md`.
 pub fn save_analysis(data_root: &Path, id: &str, text: &str) -> AppResult<()> {
     validate_id(id)?;
-    let dir = meeting_dir(data_root, id);
-    std::fs::create_dir_all(&dir)?;
+    let dir = existing_meeting_dir(data_root, id)?;
     std::fs::write(dir.join("analysis.md"), text)?;
     Ok(())
 }
@@ -910,6 +929,47 @@ pub fn load_analysis(data_root: &Path, id: &str) -> AppResult<Option<String>> {
 }
 
 // ── ИИ-отчёты (общий механизм) ─────────────────────────────────────────────
+
+/// Сколько раз с запуска программы расшифровывали каждую встречу заново.
+fn transcription_counts() -> std::sync::MutexGuard<'static, std::collections::HashMap<PathBuf, u64>> {
+    static COUNTS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, u64>>> =
+        std::sync::OnceLock::new();
+    COUNTS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Отметка расшифровки, по которой начали готовить отчёт
+/// (см. [`save_report_if_current`]).
+pub fn transcription_mark(data_root: &Path, id: &str) -> u64 {
+    transcription_counts().get(&meeting_dir(data_root, id)).copied().unwrap_or(0)
+}
+
+/// Убирает отчёты по прежней расшифровке после новой: на экране и в выгрузке
+/// их больше нет. Файл остаётся в папке встречи как `<имя>.prev.md` — в нём
+/// могли быть правки пользователя; удаляется вместе со встречей.
+pub fn retire_reports(data_root: &Path, id: &str) -> AppResult<()> {
+    validate_id(id)?;
+    let dir = meeting_dir(data_root, id);
+    let mut counts = transcription_counts();
+    *counts.entry(dir.clone()).or_default() += 1;
+    for (_, file) in REPORT_KINDS {
+        let path = dir.join(file);
+        if path.exists() {
+            std::fs::rename(&path, path.with_extension("prev.md"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Сохраняет готовый ИИ-отчёт, только если встречу не расшифровали заново,
+/// пока он готовился: иначе вернулся бы отчёт по прежнему тексту.
+pub fn save_report_if_current(data_root: &Path, id: &str, kind: &str, text: &str, mark: u64) -> AppResult<()> {
+    if transcription_mark(data_root, id) != mark {
+        return Err(AppError::InvalidState(
+            "встречу расшифровали заново, пока готовился отчёт — создайте его ещё раз".into(),
+        ));
+    }
+    save_report(data_root, id, kind, text)
+}
 
 /// Виды ИИ-отчётов и их файлы в папке встречи. `brief` — устаревшее «Краткое
 /// резюме» (новые не создаются, старые показываются и экспортируются).
@@ -935,8 +995,7 @@ fn report_file(kind: &str) -> AppResult<&'static str> {
 pub fn save_report(data_root: &Path, id: &str, kind: &str, text: &str) -> AppResult<()> {
     validate_id(id)?;
     let file = report_file(kind)?;
-    let dir = meeting_dir(data_root, id);
-    std::fs::create_dir_all(&dir)?;
+    let dir = existing_meeting_dir(data_root, id)?;
     std::fs::write(dir.join(file), text)?;
     Ok(())
 }
@@ -977,8 +1036,7 @@ const DIAR_CACHE: &str = "diarization.json";
 
 pub fn save_diar_cache(data_root: &Path, id: &str, cache: &DiarCache) -> AppResult<()> {
     validate_id(id)?;
-    let dir = meeting_dir(data_root, id);
-    std::fs::create_dir_all(&dir)?;
+    let dir = existing_meeting_dir(data_root, id)?;
     std::fs::write(dir.join(DIAR_CACHE), serde_json::to_string(cache)?)?;
     Ok(())
 }
@@ -1515,6 +1573,8 @@ mod tests {
     fn reports_by_kind_roundtrip_and_reject_unknown() {
         let dir = tempfile::tempdir().unwrap();
         assert!(load_report(dir.path(), "m1", "tasks").unwrap().is_none());
+        assert!(save_report(dir.path(), "m1", "tasks", "рано").is_err());
+        std::fs::create_dir_all(meeting_dir(dir.path(), "m1")).unwrap();
         save_report(dir.path(), "m1", "tasks", "| задача |").unwrap();
         save_report(dir.path(), "m1", "followup", "письмо").unwrap();
         assert_eq!(load_report(dir.path(), "m1", "tasks").unwrap().unwrap(), "| задача |");
@@ -1539,6 +1599,7 @@ mod tests {
             vec![seg(0.0, "я говорю")],
             vec![seg(10.0, "первый"), seg(30.0, "второй")],
         );
+        std::fs::create_dir_all(meeting_dir(root, "m1")).unwrap();
         save_transcript(root, "m1", &t).unwrap();
         // Два явно разных голоса на системной дорожке.
         let mut windows = Vec::new();
@@ -1563,6 +1624,7 @@ mod tests {
     #[test]
     fn recluster_without_cache_is_error() {
         let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(meeting_dir(dir.path(), "m1")).unwrap();
         save_transcript(dir.path(), "m1", &Transcript::default()).unwrap();
         assert!(recluster_transcript(dir.path(), "m1", None).is_err());
     }
@@ -1571,8 +1633,48 @@ mod tests {
     fn summary_save_and_load_roundtrip() {
         let (dir, _repo, _rec) = setup();
         assert!(load_summary(dir.path(), "m1").unwrap().is_none());
+        std::fs::create_dir_all(meeting_dir(dir.path(), "m1")).unwrap();
         save_summary(dir.path(), "m1", "## выжимка").unwrap();
         assert_eq!(load_summary(dir.path(), "m1").unwrap().unwrap(), "## выжимка");
+    }
+
+    #[test]
+    fn deleted_meeting_is_not_recreated_by_late_saves() {
+        let (dir, repo, rec) = setup();
+        let active = start_recording(&rec, dir.path(), "m1".into()).unwrap();
+        stop_recording(&rec, &repo, &active, "2026-06-04T10:00:00Z".into()).unwrap();
+        delete_meeting(&repo, dir.path(), "m1").unwrap();
+
+        let gone = |r: AppResult<()>| assert!(matches!(r, Err(AppError::NotFound(_))), "{r:?}");
+        gone(save_transcript(dir.path(), "m1", &Transcript::default()));
+        gone(save_report(dir.path(), "m1", "summary", "итоги"));
+        gone(save_summary(dir.path(), "m1", "итоги"));
+        gone(save_literary(dir.path(), "m1", "текст"));
+        gone(save_brief(dir.path(), "m1", "резюме"));
+        gone(save_analysis(dir.path(), "m1", "разбор"));
+        gone(save_diar_cache(dir.path(), "m1", &DiarCache { track: "system.wav".into(), windows: vec![] }));
+        assert!(!meeting_dir(dir.path(), "m1").exists());
+    }
+
+    #[test]
+    fn new_transcription_retires_old_reports() {
+        let dir = tempfile::tempdir().unwrap();
+        let mdir = meeting_dir(dir.path(), "m1");
+        std::fs::create_dir_all(&mdir).unwrap();
+        save_report(dir.path(), "m1", "summary", "старые итоги").unwrap();
+        save_report(dir.path(), "m1", "tasks", "старые задачи").unwrap();
+        let mark = transcription_mark(dir.path(), "m1");
+
+        retire_reports(dir.path(), "m1").unwrap();
+
+        assert!(load_reports(dir.path(), "m1").unwrap().is_empty());
+        assert_eq!(std::fs::read_to_string(mdir.join("summary.prev.md")).unwrap(), "старые итоги");
+        // Отчёт, начатый по прежнему тексту, не возвращается.
+        assert!(save_report_if_current(dir.path(), "m1", "summary", "по старому тексту", mark).is_err());
+        assert!(load_reports(dir.path(), "m1").unwrap().is_empty());
+        let mark = transcription_mark(dir.path(), "m1");
+        save_report_if_current(dir.path(), "m1", "summary", "новые итоги", mark).unwrap();
+        assert_eq!(load_report(dir.path(), "m1", "summary").unwrap().unwrap(), "новые итоги");
     }
 
     #[test]
