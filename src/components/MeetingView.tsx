@@ -767,7 +767,7 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved, co
     if (!transcript) return;
     try {
       const lang = getMeetingLanguage(meeting.id);
-      const segs = await api.recognizeRange(meeting.id, g.start, g.end, lang, [lang]);
+      const segs = await api.recognizeRange(meeting.id, g.start, g.end, lang, [lang], getSettings().whisper.model);
       if (segs.length === 0) {
         setNotice(`В промежутке ${clock(g.start)}–${clock(g.end)} речь не распознана — можно дописать вручную.`);
         return;

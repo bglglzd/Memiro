@@ -1,3 +1,13 @@
 [workspace]
 members = ["core", "src-tauri"]
+# Чужой код со своими настройками — не часть воркспейса (vendor/tinyasr/VENDORED.md).
+exclude = ["vendor/tinyasr"]
 resolver = "2"
+
+# Распознавание TinyASR — сплошная математика: без оптимизации (отладочная
+# сборка) оно в десятки раз медленнее.
+[profile.dev.package.tinyasr]
+opt-level = 3
+
+[profile.release.package.tinyasr]
+codegen-units = 1

@@ -125,7 +125,7 @@ export interface MeetingContext {
 /// Статус локальной модели (экран «Модели» в настройках).
 export interface ModelInfo {
   id: string;
-  kind: "whisper" | "parakeet" | "diarize";
+  kind: "whisper" | "parakeet" | "tinyasr" | "diarize";
   installed: boolean;
   bytes: number;
 }

@@ -75,7 +75,7 @@ jobs:
           # Генерирует и прикладывает latest.json для авто-обновления.
           includeUpdaterJson: true
           # whisper.cpp с GPU (Vulkan) + диаризация (ONNX Runtime) + Ogg/Opus (libopus).
-          args: --features gpu,diarize,opus,parakeet
+          args: --features gpu,diarize,opus,parakeet,tinyasr
 
   # macOS: .dmg + .app.tar.gz (обновления) для Apple Silicon и Intel. Идёт после
   # Windows и по одной архитектуре за раз — tauri-action дописывает платформы
@@ -90,10 +90,10 @@ jobs:
           - runner: macos-15
             arch: arm64
             # whisper.cpp на Metal (GPU Apple Silicon).
-            features: metal,diarize,opus,parakeet
+            features: metal,diarize,opus,parakeet,tinyasr
           - runner: macos-15-intel
             arch: x86_64
-            features: whisper,diarize,opus,parakeet
+            features: whisper,diarize,opus,parakeet,tinyasr
     name: build-macos (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     steps:

@@ -172,6 +172,29 @@ try {
   assert.ok(calls.import_recording >= 2 && calls.transcribe === 1 && calls.save_binary_file === 1 && calls.save_text_file >= 4);
   assert.equal((await page.evaluate(() => window.__nativeAcceptance.dialogs.length)), 0);
   check("only OS file pickers substituted; real backend commands observed", calls);
+  // The second local engine: chosen and downloaded in Settings, then the same recording again.
+  await page.getByRole("button", { name: "Настройки", exact: true }).click();
+  await page.getByRole("button", { name: "Распознавание", exact: true }).click();
+  const tiny = page.locator(".cell", { has: page.getByRole("radio", { name: /^TinyASR/ }) });
+  await tiny.getByRole("radio").check();
+  await tiny.getByRole("button", { name: /^Скачать/ }).click();
+  await tiny.locator(".cell-value").waitFor({ timeout: 5 * 60 * 1000 });
+  await page.getByRole("button", { name: "Встречи", exact: true }).click();
+  await page.locator("button.m-item").first().click();
+  await page.getByRole("button", { name: "Действия с этой встречей", exact: true }).click();
+  const tinyStarted = Date.now();
+  await page.getByRole("menuitem", { name: "Расшифровать заново" }).click();
+  await page.waitForFunction(() => window.__nativeAcceptance.transcribed === 2, null, { timeout: 10 * 60 * 1000 });
+  assert.deepEqual(await page.evaluate(() => window.__nativeAcceptance.recognition), {
+    model: "tinyasr-en-ru-uk", language: "ru", cloud: false,
+  });
+  const again = await invoke("get_transcript", { id: meeting.id });
+  const tinyText = again.segments.map((segment) => segment.text).join(" ");
+  const tinyWords = new Set(tinyText.toLocaleLowerCase("ru").match(/[\p{L}]+/gu));
+  assert.ok(expected.filter((word) => tinyWords.has(word)).length >= 5, `TinyASR must recognize the fixture, got: ${tinyText}`);
+  writeFileSync(path.join(output, "transcript-tinyasr.json"), JSON.stringify(again, null, 2));
+  await page.screenshot({ path: path.join(output, "native-transcript-tinyasr.png") });
+  check("TinyASR selected and downloaded in Settings, same recording transcribed again", { text: tinyText, seconds: (Date.now() - tinyStarted) / 1000 });
   report.passed = true;
 } catch (error) {
   report.passed = false;

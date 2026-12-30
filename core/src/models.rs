@@ -69,20 +69,58 @@ pub const PARAKEET_LANGS: &[&str] = &[
     "mt", "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk",
 ];
 
+/// Модель TinyASR (Telegram) — отдельный движок на чистом Rust.
+pub const TINYASR: &str = "tinyasr-en-ru-uk";
+/// Файлы модели TinyASR (распознавание и детектор речи Silero) и их точный
+/// размер: другой размер — файл не дописан или чужой.
+pub const TINYASR_FILES: &[(&str, u64)] =
+    &[("en-ru-uk.tzf", 38_257_705), ("silero_vad.onnx", 2_204_103)];
+/// Языки TinyASR. Для остальных — Whisper.
+pub const TINYASR_LANGS: &[&str] = &["ru", "en", "uk"];
+
+/// Каталог модели TinyASR.
+pub fn tinyasr_dir(data_dir: &Path) -> PathBuf {
+    models_dir(data_dir).join(TINYASR)
+}
+
+/// Скачана ли модель TinyASR целиком.
+pub fn tinyasr_present(data_dir: &Path) -> bool {
+    tinyasr_complete(&tinyasr_dir(data_dir))
+}
+
+/// Все ли файлы модели TinyASR лежат в каталоге `dir`.
+pub fn tinyasr_complete(dir: &Path) -> bool {
+    TINYASR_FILES
+        .iter()
+        .all(|(f, len)| std::fs::metadata(dir.join(f)).map(|m| m.len() == *len).unwrap_or(false))
+}
+
+/// Это TinyASR?
+pub fn is_tinyasr(id: &str) -> bool {
+    id == TINYASR
+}
+
 /// Модель распознавания по умолчанию — Parakeet v3: точный русский с
 /// пунктуацией, в разы быстрее Whisper на обычном CPU, без «галлюцинаций».
 pub const DEFAULT_MODEL: &str = PARAKEET;
 
 /// Какую модель реально использовать: выбор пользователя (пусто → по
-/// умолчанию), но если выбран Parakeet, а язык ему незнаком — Whisper.
+/// умолчанию), но если выбран Parakeet или TinyASR, а язык ему незнаком — Whisper.
 pub fn pick_model<'a>(model: Option<&'a str>, language: Option<&str>) -> &'a str {
     let chosen = match model {
         Some(m) if !m.trim().is_empty() => m.trim(),
         _ => DEFAULT_MODEL,
     };
-    if is_parakeet(chosen) {
+    let langs = if is_parakeet(chosen) {
+        Some(PARAKEET_LANGS)
+    } else if is_tinyasr(chosen) {
+        Some(TINYASR_LANGS)
+    } else {
+        None
+    };
+    if let Some(langs) = langs {
         let lang = language.map(|l| l.trim().to_lowercase()).unwrap_or_default();
-        let known = lang.is_empty() || lang == "auto" || PARAKEET_LANGS.contains(&lang.as_str());
+        let known = lang.is_empty() || lang == "auto" || langs.contains(&lang.as_str());
         if !known {
             return DEFAULT_WHISPER;
         }
@@ -205,8 +243,8 @@ pub fn ensure_whisper(data_dir: &Path, id: &str, on_progress: &dyn Fn(f32)) -> A
 /// Удаляет файл модели Whisper (освободить место).
 pub fn delete_whisper(data_dir: &Path, id: &str) -> AppResult<()> {
     validate_model_id(id)?;
-    if is_parakeet(id) {
-        let dir = parakeet_dir(data_dir);
+    if is_parakeet(id) || is_tinyasr(id) {
+        let dir = models_dir(data_dir).join(id);
         if dir.exists() {
             std::fs::remove_dir_all(dir)?;
         }
@@ -223,7 +261,7 @@ pub fn delete_whisper(data_dir: &Path, id: &str) -> AppResult<()> {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ModelInfo {
     pub id: String,
-    /// "whisper" | "parakeet" | "diarize".
+    /// "whisper" | "parakeet" | "tinyasr" | "diarize".
     pub kind: String,
     pub installed: bool,
     /// Размер на диске (если скачана) или примерный размер загрузки, байт.
@@ -261,6 +299,20 @@ pub fn status(data_dir: &Path) -> Vec<ModelInfo> {
                     .sum()
             } else {
                 490_000_000
+            },
+        },
+    );
+    out.insert(
+        1,
+        ModelInfo {
+            id: TINYASR.into(),
+            kind: "tinyasr".into(),
+            installed: tinyasr_present(data_dir),
+            // Скачанная занимает чуть больше: по сети файлы идут сжатыми.
+            bytes: if tinyasr_present(data_dir) {
+                TINYASR_FILES.iter().map(|(_, len)| len).sum()
+            } else {
+                35_300_000
             },
         },
     );
@@ -326,6 +378,19 @@ mod tests {
         assert!(parakeet_present(dir.path()));
         delete_whisper(dir.path(), PARAKEET).unwrap();
         assert!(!pd.exists());
+        // TinyASR: только файлы точного размера считаются скачанными.
+        let td = tinyasr_dir(dir.path());
+        std::fs::create_dir_all(&td).unwrap();
+        for (f, len) in TINYASR_FILES {
+            assert!(!tinyasr_present(dir.path()));
+            std::fs::File::create(td.join(f)).unwrap().set_len(*len).unwrap();
+        }
+        let ta = |d: &Path| status(d).into_iter().find(|m| m.id == TINYASR).unwrap();
+        assert!(ta(dir.path()).installed);
+        std::fs::File::create(td.join("en-ru-uk.tzf")).unwrap().set_len(1_000).unwrap();
+        assert!(!ta(dir.path()).installed, "оборванный файл");
+        delete_whisper(dir.path(), TINYASR).unwrap();
+        assert!(!td.exists());
         delete_whisper(dir.path(), "base").unwrap();
         assert!(!whisper_present(dir.path(), "base"));
     }
@@ -337,6 +402,9 @@ mod tests {
         assert_eq!(pick_model(Some(PARAKEET), Some("auto")), PARAKEET);
         assert_eq!(pick_model(Some(PARAKEET), Some("kk")), DEFAULT_WHISPER);
         assert_eq!(pick_model(Some("medium"), Some("kk")), "medium");
+        assert_eq!(pick_model(Some(TINYASR), Some("ru")), TINYASR);
+        assert_eq!(pick_model(Some(TINYASR), None), TINYASR);
+        assert_eq!(pick_model(Some(TINYASR), Some("de")), DEFAULT_WHISPER);
     }
 
     #[test]

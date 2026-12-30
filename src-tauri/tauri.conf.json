@@ -33,6 +33,7 @@
     "active": true,
     "targets": "all",
     "createUpdaterArtifacts": true,
+    "resources": { "../THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.txt" },
     "windows": {
       "nsis": {
         "installerHooks": "windows/hooks.nsh"

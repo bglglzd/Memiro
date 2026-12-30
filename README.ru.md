@@ -31,7 +31,7 @@ Memiro хранит записи на вашем компьютере. Расп�
 - **Приватно по умолчанию** — локальному распознаванию не нужен ИИ-аккаунт. Необязательные ИИ-функции отправляют текст, а серверное распознавание — аудио на указанный вами адрес.
 - **Родной на Windows и Mac** — в том числе Mac на Intel и Apple Silicon; на macOS Memiro выглядит как приложение Apple: полупрозрачная боковая панель, шрифт SF, строка меню, сочетания с ⌘.
 - **Любое приложение** — Zoom, Teams, Telegram, Discord, Google Meet, вкладка браузера: что слышно — то и записывается.
-- **Распознавание на русском** — текущая версия фиксирует русский язык. NVIDIA Parakeet v3 работает на CPU; Whisper доступен как другой локальный движок.
+- **Распознавание на русском** — текущая версия фиксирует русский язык. NVIDIA Parakeet v3 работает на CPU; TinyASR и Whisper доступны как другие локальные движки.
 - **Понимает, кто говорит** — автоматическое определение числа собеседников, в том числе в групповых звонках.
 - **От разговора к делу** — итоги, таблица задач, разбор, чистовой текст, письмо по итогам и готовый промпт для ИИ-агента.
 
@@ -40,7 +40,7 @@ Memiro хранит записи на вашем компьютере. Расп�
 | | |
 |---|---|
 | ⏺ **Запись** | Кнопка, значок в трее / строке меню или глобальная клавиша `Ctrl+Shift+R` (на Mac — `⌘⇧R`). Две дорожки — ваш микрофон («Я») и системный звук (собеседники). Пауза, восстановление после сбоя, авто-запись при начале звонка в мессенджере (Windows). |
-| 📝 **Расшифровка** | На русском, по умолчанию локально. **NVIDIA Parakeet TDT 0.6B v3** работает на CPU; другой движок — **Whisper** (large-v3-turbo и др., с Vulkan на Windows или Metal на Apple Silicon при поддержке). Модели скачиваются один раз. Необязательное серверное распознавание отправляет аудио на ваш OpenAI-совместимый адрес. |
+| 📝 **Расшифровка** | На русском, по умолчанию локально. **NVIDIA Parakeet TDT 0.6B v3** работает на CPU; **TinyASR** от Telegram — модель на 35 МБ для русского, английского и украинского; ещё один движок — **Whisper** (large-v3-turbo и др., с Vulkan на Windows или Metal на Apple Silicon при поддержке). Модели скачиваются один раз. Необязательное серверное распознавание отправляет аудио на ваш OpenAI-совместимый адрес. |
 | 🗣 **Голоса** | Разделение говорящих (pyannote segmentation-3.0 + WeSpeaker ResNet34 на ONNX Runtime), число голосов — автоматически. Панель «Голоса»: доля речи, ▶ образец голоса, имена, «Объединить», смена числа голосов мгновенно — без повторной расшифровки. |
 | ✦ **ИИ-ассистент** *(по желанию, ваш ключ)* | Заголовок сам после расшифровки и шесть пресетов: **Итоги встречи**, **Задачи** (кто · что · когда), **Разбор разговора**, **Чистовой текст**, **Письмо по итогам**, **Инструкция для ИИ** — структурированный промпт для Claude, Cursor, ChatGPT и других агентов. Вопросы по встрече. Длинные разговоры — по частям. |
 | ⬇ **Экспорт** | Одно окно: **Word (.docx)**, Markdown, текст или **субтитры SRT** — стенограмма (с таймкодами или без) и любые ИИ-отчёты в одном документе. |
@@ -104,7 +104,7 @@ Windows CI проверяет [установленное приложение: 
 ```
 
 - **Запись** — две дорожки 16 кГц моно. Windows: микрофон (event-режим WASAPI) и системный звук (loopback, опрос). macOS: микрофон через CoreAudio, системный звук через ScreenCaptureKit (без звуков самого Memiro).
-- **Распознавание** — дорожки нормализуются тем же декодером, что и импорт, режутся в паузах и расшифровываются Parakeet (ONNX Runtime) или whisper.cpp.
+- **Распознавание** — дорожки нормализуются тем же декодером, что и импорт, режутся в паузах и расшифровываются Parakeet (ONNX Runtime), TinyASR (чистый Rust) или whisper.cpp.
 - **Голоса** — речь размечается окнами по 10 с, для каждого локального говорящего считается «отпечаток» голоса; агломеративная кластеризация с отсевом мелких кластеров находит число людей. Отпечатки кешируются — число голосов меняется мгновенно.
 - **ИИ** — у каждого пресета свой промпт; в запрос идут имена голосов, модель не выдумывает факты; длинные встречи — map-reduce.
 
@@ -118,12 +118,12 @@ Windows CI проверяет [установленное приложение: 
 ```bash
 npm ci
 # Windows
-npm run tauri dev -- --features whisper,diarize,opus,parakeet     # запуск
-npm run tauri build -- --features gpu,diarize,opus,parakeet       # установщик (как в релизе)
+npm run tauri dev -- --features whisper,diarize,opus,parakeet,tinyasr     # запуск
+npm run tauri build -- --features gpu,diarize,opus,parakeet,tinyasr       # установщик (как в релизе)
 # macOS (Apple Silicon — metal; Intel — whisper)
 scripts/fetch-onnxruntime-macos.sh
-npm run tauri dev -- --features metal,diarize,opus,parakeet
-npm run tauri build -- --features metal,diarize,opus,parakeet     # .app + .dmg
+npm run tauri dev -- --features metal,diarize,opus,parakeet,tinyasr
+npm run tauri build -- --features metal,diarize,opus,parakeet,tinyasr     # .app + .dmg
 ```
 
 На macOS собирайте только через Tauri CLI (`npm run tauri …`): он включает private-API-фичу для полупрозрачного окна.
@@ -131,6 +131,7 @@ npm run tauri build -- --features metal,diarize,opus,parakeet     # .app + .dmg
 | Cargo-фича | Что добавляет |
 |---|---|
 | `parakeet` | Распознавание NVIDIA Parakeet (ONNX Runtime) |
+| `tinyasr` | Распознавание TinyASR от Telegram (чистый Rust, модель 35 МБ) |
 | `whisper` / `gpu` / `metal` | Встроенный whisper.cpp; `gpu` — ускорение Vulkan (Windows), `metal` — Metal (Apple Silicon) |
 | `diarize` | Разделение голосов (ONNX Runtime) |
 | `opus` | Импорт Ogg/Opus (голосовые сообщения) |
@@ -146,6 +147,7 @@ npm run build                           # сборка фронтенда
 # сквозные тесты на настоящих моделях (скачивают их):
 cargo test -p uxo-core --features diarize --test diarize_e2e -- --ignored
 cargo test --release -p uxo-core --features parakeet --test parakeet_e2e -- --ignored
+cargo test --release -p uxo-core --features tinyasr --test tinyasr_e2e -- --ignored
 ```
 
 CI на каждый PR прогоняет тесты фронтенда и ядра, полную Windows-сборку приложения, сборки macOS для Apple Silicon и Intel (со сквозным тестом голосов) и сквозные тесты распознавания на Windows.
@@ -173,4 +175,4 @@ docs/        порядок релиза, статус, скриншоты
 
 ## Лицензия
 
-[MIT](LICENSE) © участники Memiro AI. Модели речи и голосов скачиваются у авторов и распространяются по своим лицензиям (NVIDIA Parakeet — CC-BY-4.0, OpenAI Whisper — MIT, pyannote segmentation-3.0 — MIT, WeSpeaker ResNet34 — CC-BY-4.0).
+[MIT](LICENSE) © участники Memiro AI. Модели речи и голосов скачиваются у авторов и распространяются по своим лицензиям (NVIDIA Parakeet — CC-BY-4.0, TinyASR — Apache-2.0, Silero VAD — MIT, OpenAI Whisper — MIT, pyannote segmentation-3.0 — MIT, WeSpeaker ResNet34 — CC-BY-4.0).

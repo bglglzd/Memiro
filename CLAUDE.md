@@ -72,11 +72,12 @@ Windows, `#[cfg(windows)]`), `mac_recorder` (macOS: микрофон через 
   качаются при сборке с cdn.pyke.io).
 - `opus` — декод Ogg/Opus (libopus через audiopus/cmake).
 - `parakeet` — распознавание NVIDIA Parakeet TDT 0.6B v3 (ONNX Runtime).
-- **Релиз собирает `--features gpu,diarize,opus,parakeet`** (Windows),
-  **`metal,diarize,opus,parakeet`** (Mac arm64), **`whisper,diarize,opus,parakeet`**
-  (Mac Intel); **CI check-app — `cargo build` с `whisper,diarize,opus,parakeet`**
-  (без GPU); job `onnx-windows` — e2e диаризации и Parakeet на реальных моделях;
-  job `macos` (arm64 + x86_64) — тесты ядра + e2e диаризации + `tauri build`.
+- `tinyasr` — распознавание TinyASR (Telegram), чистый Rust без ONNX Runtime.
+- **Релиз собирает `--features gpu,diarize,opus,parakeet,tinyasr`** (Windows),
+  **`metal,diarize,opus,parakeet,tinyasr`** (Mac arm64), **`whisper,diarize,opus,parakeet,tinyasr`**
+  (Mac Intel); **CI check-app — `cargo build` с `whisper,diarize,opus,parakeet,tinyasr`**
+  (без GPU); job `onnx-windows` — e2e диаризации, Parakeet и TinyASR на реальных моделях;
+  job `macos` (arm64 + x86_64) — тесты ядра + e2e диаризации и TinyASR + `tauri build`.
 - **ONNX Runtime на macOS** — `ort` с `load-dynamic` + `api-23` (у pyke нет сборки
   под Intel-Mac, у Microsoft Intel есть только до 1.23.2). Dylib 1.23.2 качает
   `scripts/fetch-onnxruntime-macos.sh` в `src-tauri/macos/` (в git не хранится),
@@ -100,7 +101,7 @@ Windows, `#[cfg(windows)]`), `mac_recorder` (macOS: микрофон через 
 
 ### Расшифровка
 - Команда `transcribe` (commands.rs), движок — `load_asr` по `models::pick_model`:
-  **Parakeet** (по умолчанию) или Whisper. Модель скачивается один раз (фаза
+  **Parakeet** (по умолчанию), TinyASR или Whisper. Модель скачивается один раз (фаза
   `download`), путь `<app_data>/models`. Прогресс — событие `transcribe-progress`.
 - **Записанные дорожки нормализуются** через `decode::decode_to_wav_16k_mono`
   (тот же декодер, что и импорт) ПЕРЕД whisper — выравнивает «сырой» WASAPI-WAV с
@@ -219,6 +220,17 @@ sherpa-onnx, GitHub-релиз `.tar.bz2` ~490 МБ, распаковка tar+bz
 кадров 0..4), кадр 80 мс, окна ~15 с с разрезом в паузе (на 30 с TDT терял
 хвосты). 25 европейских языков, пунктуация; `models::pick_model` берёт Whisper,
 если язык вне списка. Отладка: `--example asr_eval`, e2e `core/tests/parakeet_e2e.rs`.
+
+### TinyASR (выбирается в настройках)
+`tinyasr.rs` (фича `tinyasr`): TinyASR от Telegram, русский/английский/украинский,
+~35 МБ, чистый Rust. Исходники — копия в `vendor/tinyasr` (версия, лицензия и
+причина копии — в `VENDORED.md`; версию 0.1.0 с crates.io не брать, она под GPL).
+Модель качается с Hugging Face с закреплённой версии и проверяется по SHA-256 в
+`<app_data>/models/tinyasr-en-ru-uk`. Язык движок не определяет: `pick_language`
+берёт его из языков разговора; чужой язык → Whisper (`pick_model`). «Распознать»
+отрывок при выбранном TinyASR идёт через него же. Сравнение с Parakeet —
+`--example asr_compare`, e2e `core/tests/tinyasr_e2e.rs`. Тексты лицензий едут в
+поставке: `THIRD_PARTY_NOTICES.txt` (`bundle.resources`).
 
 ### Обновления (v0.8.0)
 `src/updater.ts` + `UpdateDialog`: проверка при запуске и каждые 6 ч (и кнопкой в
@@ -387,7 +399,7 @@ npm run dev                       # vite dev (порт 1420) — UI без бэ�
 npm run build                     # tsc + vite build (проверка фронта)
 npm test                          # vitest (юнит-тесты фронта)
 npx tsc --noEmit                  # проверка типов
-npm run tauri dev -- --features whisper,diarize,opus,parakeet   # полное приложение (Windows)
+npm run tauri dev -- --features whisper,diarize,opus,parakeet,tinyasr   # полное приложение (Windows)
 ```
 
 - Ядро (`cargo test -p uxo-core`) и фронт проверяются локально на любой ОС;
@@ -412,9 +424,9 @@ npm run tauri dev -- --features whisper,diarize,opus,parakeet   # полное �
 обновления) → проверить `gh release view` и `latest.json`.
 
 - **CI** (`ci.yml`): `frontend`, `core`, `check-app` (Windows, полный `cargo build`
-  со всеми фичами кроме gpu), `onnx-windows` (e2e диаризации и Parakeet).
+  со всеми фичами кроме gpu), `onnx-windows` (e2e диаризации, Parakeet и TinyASR).
 - **Release** (`release.yml`): Windows, LLVM + Vulkan SDK,
-  `--features gpu,diarize,opus,parakeet`, подпись `TAURI_SIGNING_PRIVATE_KEY`.
+  `--features gpu,diarize,opus,parakeet,tinyasr`, подпись `TAURI_SIGNING_PRIVATE_KEY`.
 
 ---
 

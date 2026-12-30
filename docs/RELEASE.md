@@ -61,17 +61,17 @@ platform's notes (`notesForPlatform` in `src/updater.ts`):
 |---|---|---|
 | `frontend` | ubuntu | `npm ci`, `npm test`, `tsc`, `vite build` |
 | `core` | ubuntu | `cargo test -p uxo-core` |
-| `check-app` | windows | full `cargo build` of the app with `whisper,diarize,opus,parakeet` (catches link errors) |
-| `onnx-windows` | windows | ONNX tests + end-to-end diarization and Parakeet tests on real models |
-| `macos (arm64)` / `macos (x86_64)` | macos-15 / macos-15-intel | core + ONNX tests and diarization e2e on ONNX Runtime 1.23.2, `tauri build --debug --bundles app` (Metal on arm64), checks the bundled dylib, Info.plist and architecture |
+| `check-app` | windows | full `cargo build` of the app with `whisper,diarize,opus,parakeet,tinyasr` (catches link errors) |
+| `onnx-windows` | windows | ONNX tests + end-to-end diarization, Parakeet and TinyASR tests on real models |
+| `macos (arm64)` / `macos (x86_64)` | macos-15 / macos-15-intel | core + ONNX tests, diarization e2e on ONNX Runtime 1.23.2 and TinyASR e2e, `tauri build --debug --bundles app` (Metal on arm64), checks the bundled dylib, Info.plist and architecture |
 
 ### `release.yml` — tag `v*` or manual run
 1. `build-windows` — LLVM + Vulkan SDK, `tauri-action` with
-   `--features gpu,diarize,opus,parakeet`; creates the non-draft release «Memiro AI vX.Y.Z»
+   `--features gpu,diarize,opus,parakeet,tinyasr`; creates the non-draft release «Memiro AI vX.Y.Z»
    with `latest.json`.
 2. `build-macos` (after Windows, one architecture at a time) — Apple Silicon on
-   `macos-15` with `metal,diarize,opus,parakeet`, Intel on `macos-15-intel` with
-   `whisper,diarize,opus,parakeet`. Downloads ONNX Runtime 1.23.2
+   `macos-15` with `metal,diarize,opus,parakeet,tinyasr`, Intel on `macos-15-intel` with
+   `whisper,diarize,opus,parakeet,tinyasr`. Downloads ONNX Runtime 1.23.2
    (`scripts/fetch-onnxruntime-macos.sh`), uploads `.dmg` and `.app.tar.gz` (+ `.sig`) to
    the same release and adds `darwin-aarch64` / `darwin-x86_64` to `latest.json`.
 
