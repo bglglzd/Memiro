@@ -5,6 +5,10 @@ installers for every version are on [GitHub Releases](https://github.com/bglglzd
 
 ## [Unreleased]
 
+### Added
+- **TinyASR by Telegram as a third local recognition engine.** Choose it in Settings → «Распознавание». It recognizes Russian, English and Ukrainian with punctuation, needs no graphics card, and its model is a 35 MB download that is checked before use and then works without the internet. Parakeet stays the default. If a meeting is in another language, Memiro uses Whisper, as before.
+- License texts of TinyASR and Silero VAD are installed with the app (`THIRD_PARTY_NOTICES.txt`).
+
 ## [0.16.4] — 2026-12-29
 
 ### Fixed

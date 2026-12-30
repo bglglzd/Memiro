@@ -12,6 +12,11 @@ export const WHISPER_CHOICES: { id: string; title: string; note: string }[] = [
     note: "Рекомендуется: точный русский с пунктуацией, в разы быстрее, работает без видеокарты.",
   },
   {
+    id: "tinyasr-en-ru-uk",
+    title: "TinyASR",
+    note: "Самая маленькая: русский, английский и украинский, быстро на любом компьютере.",
+  },
+  {
     id: "large-v3-turbo-q8_0",
     title: "Whisper Large v3 Turbo",
     note: "Почти любой язык мира, быстро с видеокартой.",

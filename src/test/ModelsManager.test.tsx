@@ -3,6 +3,8 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 const fx = vi.hoisted(() => ({
+  id: "small",
+  bytes: 488e6,
   installed: false,
   finish: (() => {}) as () => void,
   fail: ((_: string) => {}) as (e: string) => void,
@@ -10,7 +12,7 @@ const fx = vi.hoisted(() => ({
 }));
 vi.mock("../api", () => ({
   api: {
-    modelsStatus: async () => [{ id: "small", bytes: 488e6, installed: fx.installed }],
+    modelsStatus: async () => [{ id: fx.id, bytes: fx.bytes, installed: fx.installed }],
     downloadModel: () => new Promise<void>((res, rej) => { fx.finish = res; fx.fail = rej; }),
   },
 }));
@@ -44,4 +46,15 @@ it("ошибка загрузки видна, модель можно скача
   await act(async () => fx.fail("нет сети"));
   expect(await screen.findByText("нет сети")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Скачать/ })).toBeEnabled();
+});
+
+it("TinyASR выбирается и скачивается отдельно", async () => {
+  fx.id = "tinyasr-en-ru-uk";
+  fx.bytes = 35.3e6;
+  fx.installed = false;
+  const onSelect = vi.fn();
+  render(<ModelsManager selected="parakeet-tdt-0.6b-v3" onSelect={onSelect} />);
+  await userEvent.click(screen.getByRole("radio", { name: /^TinyASR/ }));
+  expect(onSelect).toHaveBeenCalledWith("tinyasr-en-ru-uk");
+  expect(await screen.findByRole("button", { name: "Скачать, 35 МБ" })).toBeEnabled();
 });

@@ -1,7 +1,7 @@
 # Windows native acceptance in CI
 
 The `check-app` job builds an unsigned debug NSIS installer with the native
-`whisper,diarize,opus,parakeet` features. On the same fresh GitHub-hosted Windows
+`whisper,diarize,opus,parakeet,tinyasr` features. On the same fresh GitHub-hosted Windows
 runner, `scripts/native-acceptance.mjs` verifies the build manifest and installer
 digest, installs into a new temporary directory, and starts the installed app.
 It refuses to run on a user machine or over an existing Memiro data folder.
@@ -36,6 +36,8 @@ The journey checks:
   opens each file, validates the DOCX ZIP/XML and SRT time format, and checks that
   every recognized segment is present.
 - A failed native file write stays visible and can be retried successfully.
+- TinyASR is selected and downloaded in Settings and transcribes the same recording
+  again from the meeting menu.
 
 `memiro-windows-native-acceptance` contains `result.json`, the actual screenshot,
 transcript and exported files. The result binds its source SHA and installer

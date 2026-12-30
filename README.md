@@ -31,7 +31,7 @@ Memiro stores recordings on your machine. Speech recognition and speaker separat
 - **Private by default** — local recognition needs no AI account. Optional AI sends text, and optional server recognition sends audio, to the endpoint you configure.
 - **Native on Windows and Mac** — Apple Silicon and Intel Macs included; on macOS Memiro follows the platform's look and feel: translucent sidebar, SF font, menu bar, ⌘ shortcuts.
 - **Works with any app** — Zoom, Teams, Telegram, Discord, Google Meet, a browser tab: if you can hear it, Memiro can record it.
-- **Russian recognition** — the current version fixes recognition to Russian. NVIDIA Parakeet v3 runs on a CPU; Whisper is an alternative local engine.
+- **Russian recognition** — the current version fixes recognition to Russian. NVIDIA Parakeet v3 runs on a CPU; TinyASR and Whisper are alternative local engines.
 - **Knows who is speaking** — automatic speaker detection, even in group calls.
 - **From talk to action** — meeting summary, task table, conversation review, clean text, follow-up e-mail and a ready-made prompt for AI agents.
 
@@ -40,7 +40,7 @@ Memiro stores recordings on your machine. Speech recognition and speaker separat
 | | |
 |---|---|
 | ⏺ **Recording** | One button, tray / menu-bar icon or global hotkey (`Ctrl+Shift+R`, on Mac `⌘⇧R`). Two separate tracks — your microphone («Me») and system audio (the other side). Pause/resume, crash recovery, optional auto-recording when a call starts in a messenger (Windows). |
-| 📝 **Transcription** | Russian, locally by default. **NVIDIA Parakeet TDT 0.6B v3** runs on a CPU; **Whisper** (large-v3-turbo and others) is an alternative, with Vulkan on Windows or Metal on Apple Silicon where supported. Models download once. Optional server recognition sends audio to your configured OpenAI-compatible endpoint. |
+| 📝 **Transcription** | Russian, locally by default. **NVIDIA Parakeet TDT 0.6B v3** runs on a CPU; **TinyASR** by Telegram is a 35 MB model for Russian, English and Ukrainian; **Whisper** (large-v3-turbo and others) is an alternative, with Vulkan on Windows or Metal on Apple Silicon where supported. Models download once. Optional server recognition sends audio to your configured OpenAI-compatible endpoint. |
 | 🗣 **Voices** | Speaker diarization (pyannote segmentation-3.0 + WeSpeaker ResNet34 on ONNX Runtime) with automatic speaker count. Voices panel: talk-time share, ▶ voice sample, names, merge two voices into one, change the number of voices instantly — no re-transcription. |
 | ✦ **AI assistant** *(optional, your key)* | Auto title after transcription and six focused presets: **Meeting summary**, **Tasks** (who / what / when), **Conversation review**, **Clean text**, **Follow-up e-mail**, **AI agent brief** — a structured prompt for Claude, Cursor, ChatGPT and other agents. Ask any question about the meeting. Long meetings are handled chunk by chunk. |
 | ⬇ **Export** | One dialog: **Word (.docx)**, Markdown, plain text or **SRT subtitles** — transcript (with or without timestamps) plus any AI reports in a single document. |
@@ -104,7 +104,7 @@ system audio┘                          └─ pyannote + WeSpeaker ──┘  
 ```
 
 - **Recording** — two 16 kHz mono tracks. Windows: `wasapi_recorder` captures the microphone (event mode) and system audio via loopback (polling). macOS: `mac_recorder` captures the microphone through CoreAudio and system audio through ScreenCaptureKit (the app's own audio excluded).
-- **Recognition** — tracks are normalized by the same decoder used for imports, split at pauses and transcribed by Parakeet (ONNX Runtime) or whisper.cpp.
+- **Recognition** — tracks are normalized by the same decoder used for imports, split at pauses and transcribed by Parakeet (ONNX Runtime), TinyASR (pure Rust) or whisper.cpp.
 - **Voices** — speech is segmented in 10-second windows; a voice embedding is computed for every local speaker; agglomerative clustering with small-cluster pruning finds the number of people. Embeddings are cached, so changing the number of voices is instant.
 - **AI** — prompts are tuned per preset, include the names you gave to voices and never invent facts; long meetings use map-reduce.
 
@@ -118,12 +118,12 @@ Prerequisites: [Rust](https://rustup.rs) (stable), [Node.js](https://nodejs.org)
 ```bash
 npm ci
 # Windows
-npm run tauri dev -- --features whisper,diarize,opus,parakeet     # run
-npm run tauri build -- --features gpu,diarize,opus,parakeet       # installer (release config)
+npm run tauri dev -- --features whisper,diarize,opus,parakeet,tinyasr     # run
+npm run tauri build -- --features gpu,diarize,opus,parakeet,tinyasr       # installer (release config)
 # macOS (Apple Silicon: metal; Intel: whisper)
 scripts/fetch-onnxruntime-macos.sh
-npm run tauri dev -- --features metal,diarize,opus,parakeet
-npm run tauri build -- --features metal,diarize,opus,parakeet     # .app + .dmg
+npm run tauri dev -- --features metal,diarize,opus,parakeet,tinyasr
+npm run tauri build -- --features metal,diarize,opus,parakeet,tinyasr     # .app + .dmg
 ```
 
 On macOS always build through the Tauri CLI (`npm run tauri …`): it enables the private-API feature used for the translucent window.
@@ -131,6 +131,7 @@ On macOS always build through the Tauri CLI (`npm run tauri …`): it enables th
 | Cargo feature | What it adds |
 |---|---|
 | `parakeet` | NVIDIA Parakeet speech recognition (ONNX Runtime) |
+| `tinyasr` | TinyASR speech recognition by Telegram (pure Rust, 35 MB model) |
 | `whisper` / `gpu` / `metal` | Built-in whisper.cpp; `gpu` adds Vulkan (Windows), `metal` adds Metal (Apple Silicon) |
 | `diarize` | Speaker separation (ONNX Runtime) |
 | `opus` | Ogg/Opus import (voice messages) |
@@ -146,6 +147,7 @@ npm run build                           # frontend build
 # end-to-end on real models (downloads them):
 cargo test -p uxo-core --features diarize --test diarize_e2e -- --ignored
 cargo test --release -p uxo-core --features parakeet --test parakeet_e2e -- --ignored
+cargo test --release -p uxo-core --features tinyasr --test tinyasr_e2e -- --ignored
 ```
 
 CI runs the frontend and core tests, a full Windows build of the app, macOS builds for Apple Silicon and Intel (with the diarization end-to-end test), and the end-to-end speech tests on Windows for every pull request.
@@ -173,4 +175,4 @@ Issues and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) 
 
 ## License
 
-[MIT](LICENSE) © Memiro AI contributors. Speech and voice models are downloaded from their authors and keep their own licenses (NVIDIA Parakeet — CC-BY-4.0, OpenAI Whisper — MIT, pyannote segmentation-3.0 — MIT, WeSpeaker ResNet34 — CC-BY-4.0).
+[MIT](LICENSE) © Memiro AI contributors. Speech and voice models are downloaded from their authors and keep their own licenses (NVIDIA Parakeet — CC-BY-4.0, TinyASR — Apache-2.0, Silero VAD — MIT, OpenAI Whisper — MIT, pyannote segmentation-3.0 — MIT, WeSpeaker ResNet34 — CC-BY-4.0).

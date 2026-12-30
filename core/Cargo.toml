@@ -34,6 +34,11 @@ ort = { version = "=2.0.0-rc.13", optional = true, default-features = false, fea
 # Parakeet (NVIDIA NeMo): модель приходит архивом .tar.bz2 (чистый Rust).
 tar = { version = "0.4", optional = true }
 bzip2 = { version = "0.6", optional = true }
+# TinyASR (Telegram): распознавание на чистом Rust, копия исходников — почему
+# копия и что в ней изменено, см. vendor/tinyasr/VENDORED.md.
+tinyasr = { path = "../vendor/tinyasr", optional = true }
+flate2 = { version = "1", optional = true }
+sha2 = { version = "0.10", optional = true }
 # Kaldi-совместимые fbank-признаки для модели эмбеддингов голоса.
 kaldi-native-fbank = { version = "0.1", optional = true }
 
@@ -46,6 +51,9 @@ diarize = ["dep:ort", "dep:kaldi-native-fbank"]
 # Распознавание NVIDIA Parakeet TDT 0.6B v3 (ONNX Runtime): 25 языков, в т.ч.
 # русский, пунктуация, в разы быстрее Whisper на CPU, без «галлюцинаций».
 parakeet = ["dep:ort", "dep:tar", "dep:bzip2"]
+# Распознавание TinyASR (русский, английский, украинский): модель ~35 МБ,
+# без ONNX Runtime и видеокарты.
+tinyasr = ["dep:tinyasr", "dep:flate2", "dep:sha2"]
 # GPU-ускорение через Vulkan (быстро на NVIDIA/AMD/Intel; рантайм vulkan-1.dll
 # идёт с драйвером, ничего вкладывать в установщик не нужно).
 gpu = ["whisper", "whisper-rs/vulkan"]
@@ -93,6 +101,10 @@ required-features = ["diarize"]
 [[example]]
 name = "asr_eval"
 required-features = ["parakeet"]
+
+[[example]]
+name = "asr_compare"
+required-features = ["parakeet", "tinyasr"]
 
 [[example]]
 name = "noise_eval"

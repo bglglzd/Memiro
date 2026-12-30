@@ -50,6 +50,8 @@ metal = ["whisper", "uxo-core/metal"]
 diarize = ["uxo-core/diarize"]
 # Распознавание NVIDIA Parakeet (ONNX Runtime).
 parakeet = ["uxo-core/parakeet"]
+# Распознавание TinyASR (чистый Rust, маленькая модель).
+tinyasr = ["uxo-core/tinyasr"]
 # Декодирование Ogg/Opus (голосовые из мессенджеров).
 opus = ["uxo-core/opus"]
 

@@ -12,6 +12,9 @@ export async function invoke(command, args, options) {
   state.calls[command] = (state.calls[command] ?? 0) + 1;
   if (command === "transcribe") {
     state.recognition = { model: args.options.model, language: args.options.language, cloud: !!args.options.cloud };
+    const result = await nativeInvoke(command, args, options);
+    state.transcribed = (state.transcribed ?? 0) + 1;
+    return result;
   }
   if (command === "plugin:dialog|open" || command === "plugin:dialog|save") {
     const next = state.dialogs.shift();

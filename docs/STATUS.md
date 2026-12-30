@@ -8,11 +8,11 @@
 ## Verified automatically (CI)
 
 - Frontend unit tests, type check and build; core tests (`uxo-core`).
-- Full Windows build of the app with `whisper,diarize,opus,parakeet`.
+- Full Windows build of the app with `whisper,diarize,opus,parakeet,tinyasr`.
 - On Windows, with real models: speaker separation of the pyannote reference recording
-  (2 voices, ~99% of speech time labelled correctly) and Parakeet transcription.
+  (2 voices, ~99% of speech time labelled correctly), Parakeet and TinyASR transcription.
 - macOS builds of `Memiro AI.app` for Apple Silicon (Metal) and Intel, with ONNX Runtime
-  1.23.2 bundled in `Contents/Frameworks`, and the speaker-separation e2e test on both.
+  1.23.2 bundled in `Contents/Frameworks`, and the speaker-separation and TinyASR e2e tests on both.
 
 ## Needs testing on real calls
 
@@ -54,6 +54,7 @@
   Developer ID signing and notarization are wired in `release.yml` and need Apple secrets.
 - Auto-recording of calls is Windows-only (the call detector uses WASAPI sessions).
 - Parakeet covers 25 European languages; other languages fall back to Whisper.
+  TinyASR covers Russian, English and Ukrainian, one language per recording.
 - When other voices are as loud as the speaker (0 dB crosstalk), Parakeet drops the window
   entirely; the second pass hands such windows to Whisper. Profanity filtering is
   dictionary/rule based (Russian roots with prefixes + common English words).

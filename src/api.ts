@@ -272,8 +272,9 @@ export const api = {
     end: number,
     language?: string,
     languages?: string[],
+    model?: string,
   ): Promise<{ start_secs: number; end_secs: number; text: string }[]> =>
-    inv("recognize_range", { id, start, end, language: language || null, languages: languages?.length ? languages : null }),
+    inv("recognize_range", { id, start, end, language: language || null, languages: languages?.length ? languages : null, model: model || null }),
   /// Какая дорожка разделена по голосам: system.wav / mic.wav (живая встреча) / audio.wav.
   voiceAnalysisTrack: (id: string): Promise<string | null> =>
     inv("voice_analysis_track", { id }),

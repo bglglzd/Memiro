@@ -595,7 +595,7 @@ pub async fn transcribe(
     // Иначе — встроенный whisper.cpp; модель скачивается ОДИН раз (фаза
     // download только при реальной загрузке). Прогресс шлём ПО ФАЗАМ из
     // безопасного потока (без FFI-колбэка внутри whisper.cpp — он ронял).
-    #[cfg(any(feature = "whisper", feature = "parakeet"))]
+    #[cfg(any(feature = "whisper", feature = "parakeet", feature = "tinyasr"))]
     {
         use uxo_core::transcript::merge_tracks;
 
@@ -848,7 +848,7 @@ pub async fn transcribe(
         notify(&app, "📝 Memiro — расшифровка готова", "Текст разговора готов");
         Ok(transcript)
     }
-    #[cfg(not(any(feature = "whisper", feature = "parakeet")))]
+    #[cfg(not(any(feature = "whisper", feature = "parakeet", feature = "tinyasr")))]
     {
         let _ = (options, &app, speaker_count);
         Err(AppError::Audio(
@@ -857,8 +857,8 @@ pub async fn transcribe(
     }
 }
 
-/// Движок распознавания: Whisper (whisper.cpp) или Parakeet (ONNX).
-#[cfg(any(feature = "whisper", feature = "parakeet"))]
+/// Движок распознавания: Whisper (whisper.cpp), Parakeet (ONNX) или TinyASR.
+#[cfg(any(feature = "whisper", feature = "parakeet", feature = "tinyasr"))]
 trait Asr {
     /// Расшифровка файла по окнам; прогресс — (готово окон, всего).
     fn run(
@@ -875,7 +875,7 @@ trait Asr {
 
 /// Распознавание на сервере ИИ пользователя (звук уходит на сервер — только
 /// по явному выбору в настройках).
-#[cfg(any(feature = "whisper", feature = "parakeet"))]
+#[cfg(any(feature = "whisper", feature = "parakeet", feature = "tinyasr"))]
 struct ServerAsr {
     config: AiConfig,
     model: String,
@@ -883,7 +883,7 @@ struct ServerAsr {
     prompt: Option<String>,
 }
 
-#[cfg(any(feature = "whisper", feature = "parakeet"))]
+#[cfg(any(feature = "whisper", feature = "parakeet", feature = "tinyasr"))]
 impl Asr for ServerAsr {
     fn run(
         &self,
@@ -920,6 +920,17 @@ impl Asr for uxo_core::parakeet::ParakeetTranscriber {
         progress: &dyn Fn(usize, usize),
     ) -> AppResult<Vec<uxo_core::transcript::Segment>> {
         self.transcribe_windowed(wav, 15, progress)
+    }
+}
+
+#[cfg(feature = "tinyasr")]
+impl Asr for uxo_core::tinyasr::TinyAsrTranscriber {
+    fn run(
+        &self,
+        wav: &Path,
+        progress: &dyn Fn(usize, usize),
+    ) -> AppResult<Vec<uxo_core::transcript::Segment>> {
+        self.transcribe_file(wav, progress)
     }
 }
 
@@ -1373,14 +1384,37 @@ pub async fn recognize_range(
     end: f64,
     language: Option<String>,
     languages: Option<Vec<String>>,
+    model: Option<String>,
 ) -> AppResult<Vec<uxo_core::transcript::Segment>> {
     let data_root = state.data_root.clone();
     let _ = languages;
     let lang = meeting_language(language.as_deref());
     let (language, allowed) = (Some(lang.to_string()), vec![lang.to_string()]);
-    tauri::async_runtime::spawn_blocking(move || recognize_range_blocking(&data_root, &id, start, end, language, allowed))
+    tauri::async_runtime::spawn_blocking(move || recognize_range_blocking(&data_root, &id, start, end, language, allowed, model))
         .await
         .map_err(|e| AppError::Audio(format!("recognize join: {e}")))?
+}
+
+/// Отрывок (16 кГц моно) — движком TinyASR.
+#[cfg(all(feature = "parakeet", feature = "tinyasr"))]
+fn recognize_tinyasr(
+    data_root: &Path,
+    samples: &[f32],
+    language: Option<&str>,
+    allowed: &[String],
+) -> AppResult<Vec<uxo_core::transcript::Segment>> {
+    let lang = uxo_core::tinyasr::pick_language(language, allowed);
+    uxo_core::tinyasr::TinyAsrTranscriber::managed(data_root, lang, &|_| {})?.transcribe_samples(samples)
+}
+
+#[cfg(all(feature = "parakeet", not(feature = "tinyasr")))]
+fn recognize_tinyasr(
+    _data_root: &Path,
+    _samples: &[f32],
+    _language: Option<&str>,
+    _allowed: &[String],
+) -> AppResult<Vec<uxo_core::transcript::Segment>> {
+    Err(AppError::InvalidState("TinyASR недоступен в этой сборке".into()))
 }
 
 #[cfg(not(feature = "parakeet"))]
@@ -1391,6 +1425,7 @@ fn recognize_range_blocking(
     _end: f64,
     _language: Option<String>,
     _allowed: Vec<String>,
+    _model: Option<String>,
 ) -> AppResult<Vec<uxo_core::transcript::Segment>> {
     Err(AppError::InvalidState("распознавание недоступно в этой сборке".into()))
 }
@@ -1403,6 +1438,7 @@ fn recognize_range_blocking(
     end: f64,
     language: Option<String>,
     allowed: Vec<String>,
+    model: Option<String>,
 ) -> AppResult<Vec<uxo_core::transcript::Segment>> {
     const SR: f64 = 16_000.0;
     let scripts = uxo_core::langguard::allowed_scripts(&allowed);
@@ -1438,13 +1474,22 @@ fn recognize_range_blocking(
         return Ok(Vec::new());
     }
     let clean = uxo_core::enhance::denoise(&mix);
-    let parakeet = uxo_core::parakeet::ParakeetTranscriber::managed(data_root, &|_| {})?;
-    let (segs, _) = parakeet.transcribe_samples(&clean)?;
+    // Выбран TinyASR — отрывок распознаёт он же: иначе пришлось бы качать
+    // Parakeet (490 МБ), а без сети распознавание отрывка не работало бы.
+    let tiny = cfg!(feature = "tinyasr")
+        && uxo_core::models::is_tinyasr(uxo_core::models::pick_model(model.as_deref(), language.as_deref()));
+    let segs = if tiny {
+        recognize_tinyasr(data_root, &clean, language.as_deref(), &allowed)?
+    } else {
+        uxo_core::parakeet::ParakeetTranscriber::managed(data_root, &|_| {})?.transcribe_samples(&clean)?.0
+    };
     #[cfg_attr(not(feature = "whisper"), allow(unused_mut))]
     let mut segs = in_language(segs);
     let words = |v: &[uxo_core::transcript::Segment]| uxo_core::rescue::word_count(v.iter().map(|s| s.text.as_str()));
     #[cfg(feature = "whisper")]
-    if words(&segs) == 0 {
+    if words(&segs) == 0
+        && (!tiny || uxo_core::models::whisper_present(data_root, uxo_core::models::DEFAULT_WHISPER))
+    {
         let lang = language.as_deref().map(str::trim).filter(|l| !l.is_empty() && *l != "auto");
         if let Ok(w) = uxo_core::whisper::WhisperTranscriber::managed(data_root, None, Some("auto".into()), &|_| {}) {
             if let Ok((alt, _)) = w.with_allowed_languages(allowed.clone()).transcribe_fast(&clean, lang, None) {
@@ -1467,10 +1512,10 @@ fn recognize_range_blocking(
 }
 
 /// Собирает план фонового уточнения по дорожкам.
-#[cfg_attr(not(any(feature = "whisper", feature = "parakeet")), allow(dead_code))]
+#[cfg_attr(not(any(feature = "whisper", feature = "parakeet", feature = "tinyasr")), allow(dead_code))]
 struct PlanBuilder(uxo_core::refine::RefinePlan, uxo_core::vocab::Vocabulary);
 
-#[cfg_attr(not(any(feature = "whisper", feature = "parakeet")), allow(dead_code))]
+#[cfg_attr(not(any(feature = "whisper", feature = "parakeet", feature = "tinyasr")), allow(dead_code))]
 impl PlanBuilder {
     fn new(
         language: Option<String>,
@@ -1502,7 +1547,7 @@ impl PlanBuilder {
 }
 
 /// Загружает выбранный движок (модель качается только в первый раз).
-#[cfg(any(feature = "whisper", feature = "parakeet"))]
+#[cfg(any(feature = "whisper", feature = "parakeet", feature = "tinyasr"))]
 fn load_asr(
     data_root: &Path,
     model: &str,
@@ -1534,13 +1579,13 @@ fn load_asr(
 }
 
 /// Исправляет написание терминов словаря в результате любого движка.
-#[cfg(any(feature = "whisper", feature = "parakeet"))]
+#[cfg(any(feature = "whisper", feature = "parakeet", feature = "tinyasr"))]
 struct VocabFix {
     inner: Box<dyn Asr>,
     vocab: uxo_core::vocab::Vocabulary,
 }
 
-#[cfg(any(feature = "whisper", feature = "parakeet"))]
+#[cfg(any(feature = "whisper", feature = "parakeet", feature = "tinyasr"))]
 impl Asr for VocabFix {
     fn run(
         &self,
@@ -1559,7 +1604,7 @@ impl Asr for VocabFix {
     }
 }
 
-#[cfg(any(feature = "whisper", feature = "parakeet"))]
+#[cfg(any(feature = "whisper", feature = "parakeet", feature = "tinyasr"))]
 fn load_engine(
     data_root: &Path,
     model: &str,
@@ -1588,6 +1633,19 @@ fn load_engine(
             "Parakeet недоступен в этой сборке — выберите Whisper в настройках".into(),
         ));
     }
+    if uxo_core::models::is_tinyasr(model) {
+        // Язык задан заранее, поэтому правка «не того языка» (QualityGuard)
+        // здесь не нужна.
+        #[cfg(feature = "tinyasr")]
+        {
+            let lang = uxo_core::tinyasr::pick_language(language.as_deref(), &allowed);
+            return Ok(Box::new(uxo_core::tinyasr::TinyAsrTranscriber::managed(data_root, lang, on_download)?));
+        }
+        #[cfg(not(feature = "tinyasr"))]
+        return Err(AppError::InvalidState(
+            "TinyASR недоступен в этой сборке — выберите другую модель в настройках".into(),
+        ));
+    }
     #[cfg(feature = "whisper")]
     {
         Ok(Box::new(
@@ -1608,7 +1666,7 @@ fn load_engine(
 /// Микрофон без голоса собеседника из колонок (`mic_echo.wav`), если он там
 /// есть; иначе — прежний файл. Плюс подсказка для сверки реплик.
 /// Ошибка подавления не мешает расшифровке.
-#[cfg_attr(not(any(feature = "whisper", feature = "parakeet")), allow(dead_code))]
+#[cfg_attr(not(any(feature = "whisper", feature = "parakeet", feature = "tinyasr")), allow(dead_code))]
 fn remove_speaker_leak(data_root: &Path, id: &str, mic: &Path, system: &Path) -> (PathBuf, uxo_core::transcript::EchoHint) {
     use uxo_core::echo::Leak;
     let dir = service::meeting_dir(data_root, id);
@@ -1639,7 +1697,7 @@ fn remove_speaker_leak(data_root: &Path, id: &str, mic: &Path, system: &Path) ->
 /// Эхо-повторы реплик: ваш голос, вернувшийся в звук звонка, и собеседник в
 /// микрофоне; затем повторы внутри каждой дорожки. `hint` — что нашёл звук
 /// (см. `transcript::drop_cross_echo`).
-#[cfg_attr(not(any(feature = "whisper", feature = "parakeet")), allow(dead_code))]
+#[cfg_attr(not(any(feature = "whisper", feature = "parakeet", feature = "tinyasr")), allow(dead_code))]
 fn drop_echo_phrases(
     data_root: &Path,
     mic: Vec<uxo_core::transcript::Segment>,
@@ -1655,7 +1713,7 @@ fn drop_echo_phrases(
     (mic, system)
 }
 
-#[cfg_attr(not(any(feature = "whisper", feature = "parakeet")), allow(dead_code))]
+#[cfg_attr(not(any(feature = "whisper", feature = "parakeet", feature = "tinyasr")), allow(dead_code))]
 fn drop_self_echo_logged(
     data_root: &Path,
     track: &str,
@@ -1670,7 +1728,7 @@ fn drop_self_echo_logged(
 
 /// Прогоняет записанную дорожку через декодер импорта (16 кГц/моно/i16) в
 /// `<stem>_norm.wav`. Best-effort: при ошибке (пустая дорожка) — исходный файл.
-#[cfg(any(feature = "whisper", feature = "parakeet"))]
+#[cfg(any(feature = "whisper", feature = "parakeet", feature = "tinyasr"))]
 fn normalize_track(data_root: &Path, id: &str, track: &str) -> AppResult<PathBuf> {
     let src = service::track_path(data_root, id, track)?;
     let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("track").to_string();
@@ -1817,6 +1875,15 @@ pub async fn download_model(
             #[cfg(not(feature = "parakeet"))]
             {
                 Err(AppError::InvalidState("Parakeet недоступен в этой сборке".into()))
+            }
+        } else if uxo_core::models::is_tinyasr(&mid) {
+            #[cfg(feature = "tinyasr")]
+            {
+                uxo_core::tinyasr::ensure_model(&data_root, &report)
+            }
+            #[cfg(not(feature = "tinyasr"))]
+            {
+                Err(AppError::InvalidState("TinyASR недоступен в этой сборке".into()))
             }
         } else {
             uxo_core::models::ensure_whisper(&data_root, &mid, &report).map(|_| ())

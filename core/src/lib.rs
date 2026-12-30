@@ -33,6 +33,8 @@ pub mod service;
 pub mod storage;
 pub mod transcript;
 pub mod vocab;
+#[cfg(feature = "tinyasr")]
+pub mod tinyasr;
 pub mod transcriber;
 
 #[cfg(feature = "whisper")]
