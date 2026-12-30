@@ -53,6 +53,7 @@ export function getSettings(): AppSettings {
         ai: { ...DEFAULTS.ai, ...(parsed.ai ?? {}) },
         whisper,
         hotkey: typeof parsed.hotkey === "string" ? parsed.hotkey : DEFAULTS.hotkey,
+        hotkeyEverywhere: parsed.hotkeyEverywhere === true,
         autoRecord: { ...DEFAULTS.autoRecord, ...(parsed.autoRecord ?? {}) },
         aiAuto,
         notifications:

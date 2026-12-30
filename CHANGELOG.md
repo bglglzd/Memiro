@@ -3,6 +3,14 @@
 All notable changes to Memiro AI. Versions follow [Semantic Versioning](https://semver.org/);
 installers for every version are on [GitHub Releases](https://github.com/bglglzd/Memiro/releases).
 
+## [Unreleased]
+
+### Added
+- **Linux, Wayland: the keyboard shortcut works.** In the Memiro window it starts and stops recording right away. To use it from other windows, turn on «Работать из других окон» in Settings → «Запись»: the system asks for permission once, and the shortcut can then be changed in the system settings. If the system or a sandbox does not allow it, the settings say why.
+
+### Fixed
+- **Linux: the tray icon is shown when Memiro runs in a sandbox.** The icon file was written to a folder that the desktop could not see, so GNOME showed «…» and logged «Failed to recognize image format».
+
 ## [0.17.0] — 2026-12-30
 
 ### Added

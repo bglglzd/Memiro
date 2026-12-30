@@ -44,7 +44,7 @@ Updater endpoint — `github.com/bglglzd/Memiro/releases/latest/download/latest.
   - **`core/`** (`uxo-core`) — доменная логика без GUI/Tauri, собирается и тестится
     на любой ОС.
   - **`src-tauri/`** (`memiro`, бинарь → `Memiro.exe`; lib `memiro_lib`) — тонкий
-    Tauri-слой: команды (`commands.rs`), запуск/трей/хоткей/монитор (`lib.rs`).
+    Tauri-слой: команды (`commands.rs`), запуск/трей/монитор (`lib.rs`), хоткей (`hotkey.rs`).
 - **`src/`** — React-фронтенд. **`docs/`** — релиз (`RELEASE.md`), статус
   (`STATUS.md`), скриншоты для README. История версий — `CHANGELOG.md` в корне.
 
@@ -136,8 +136,8 @@ Windows, `#[cfg(windows)]`), `mac_recorder` (macOS: микрофон через 
 `3uxo.macsetup.done`, событие `memiro-mac-setup`) и `MacPermissions` в
 настройках. Уведомления на Mac по умолчанию выкл (`settings.notifications`,
 команды `set_notifications`/`test_notification`). Без доступа — запись с
-микрофона + `recording-warning`. Авто-запись на Mac и Linux скрыта (детектор — WASAPI). Глобальное сочетание в
-сеансе Wayland из чужих окон не работает (X11-захват) — интерфейс это говорит.
+микрофона + `recording-warning`. Авто-запись на Mac и Linux скрыта (детектор — WASAPI). Сочетание клавиш в
+сеансе Wayland — см. «Глобальный хоткей».
 **Подпись**: секреты `MACOS_CERT_P12`/`MACOS_CERT_PASSWORD` (самоподписанный,
 `scripts/make-macos-signing-cert.sh`) → `scripts/import-macos-signing-cert.sh` →
 `APPLE_SIGNING_IDENTITY`; стабильная подпись = разрешения не сбрасываются.
@@ -269,9 +269,20 @@ Ollama), `ai::pick_model` (настроенная → ближайшая по п
 при запуске и каждые 6 ч (`aiAuto.followModel`) → тост «модель обновилась».
 
 ### Глобальный хоткей + авто-запись
-- `update_hotkey(accelerator)` (lib.rs) — настраиваемый глобальный хоткей старт/
+- `update_hotkey(accelerator)` (`hotkey.rs`) — настраиваемый глобальный хоткей старт/
   стоп (дефолт Ctrl+Shift+R). `setup_global_shortcut` не паникует при «занято»
   (unregister_all + register, иначе старт-краш). Фронт перерегистрирует при старте.
+- Режимы (`hotkey_status`): `global` — захват плагина (Windows, Mac, X11);
+  `window` — Wayland, клавишу ловит само окно (`src/hotkey.ts::useWindowHotkey`);
+  `portal` — Wayland, из любого окна через портал GlobalShortcuts. Портал включает
+  переключатель «Работать из других окон» (`settings.hotkeyEverywhere`), система
+  спрашивает один раз. Выданное сочетание меняется только в настройках GNOME.
+  Порталу нужен id приложения: `host.portal.Registry` + имя .desktop («Memiro AI»).
+  В песочнице с фильтром D-Bus вызов запрещён → `blocked`, причина видна в настройках.
+  Ход работы — строки `hotkey portal:` в `3uxo.log`.
+- Значок трея на Linux: GNOME получает путь к PNG и читает файл сам, поэтому файл
+  лежит в `<данные>/tray`, а не в `$XDG_RUNTIME_DIR` (у песочницы он свой, и GNOME
+  пишет «Failed to recognize image format» на отсутствующий файл).
 - Авто-запись звонков: `call_detector::any_active_call(processes)` +
   фоновый поток-монитор (`spawn_autorecord_monitor`) + команда `set_autorecord`.
   Конфиг приложений — `src/autorecord.ts`. **Движок собран, рантайм НЕ проверен.**

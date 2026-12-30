@@ -203,9 +203,6 @@ pub struct SystemInfo {
     pub os: String,
     pub os_version: String,
     pub arch: String,
-    /// Linux в сеансе Wayland: глобальное сочетание клавиш там не работает
-    /// из чужих окон, интерфейс об этом говорит.
-    pub wayland: bool,
 }
 
 #[tauri::command]
@@ -214,7 +211,6 @@ pub fn system_info() -> SystemInfo {
         os: std::env::consts::OS.to_string(),
         os_version: os_version().unwrap_or_default(),
         arch: std::env::consts::ARCH.to_string(),
-        wayland: cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some(),
     }
 }
 

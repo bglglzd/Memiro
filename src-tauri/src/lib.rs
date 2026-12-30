@@ -1,4 +1,5 @@
 mod commands;
+mod hotkey;
 
 use std::sync::Mutex;
 
@@ -108,27 +109,6 @@ fn setup_global_shortcut(app: &tauri::App) {
     }
 }
 
-/// Меняет глобальную горячую клавишу старт/стоп записи. Снимает все прежние и
-/// регистрирует новую из акселератора (напр. "Ctrl+Shift+R"). Пустая строка
-/// или None — выключает хоткей. Обработчик (toggle_and_notify) общий для любого
-/// зарегистрированного сочетания.
-#[tauri::command]
-fn update_hotkey(app: tauri::AppHandle, accelerator: Option<String>) -> Result<(), String> {
-    use std::str::FromStr;
-    use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
-    let gs = app.global_shortcut();
-    let _ = gs.unregister_all();
-    if let Some(acc) = accelerator {
-        let acc = acc.trim();
-        if !acc.is_empty() {
-            let shortcut = Shortcut::from_str(acc)
-                .map_err(|e| format!("неверное сочетание «{acc}»: {e}"))?;
-            gs.register(shortcut).map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(())
-}
-
 /// Создаёт значок в трее с меню: старт/стоп, открыть окно, выход.
 fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     use tauri::menu::{Menu, MenuItem};
@@ -146,8 +126,18 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let builder = TrayIconBuilder::new()
         .icon(tauri::image::Image::from_bytes(include_bytes!("../icons/tray-template.png"))?)
         .icon_as_template(true);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
     let builder = TrayIconBuilder::new().icon(app.default_window_icon().unwrap().clone());
+    // Постоянный id: он входит в имя файла значка, иначе файлы копились бы.
+    #[cfg(target_os = "linux")]
+    let builder =
+        TrayIconBuilder::with_id("memiro").icon(app.default_window_icon().unwrap().clone());
+    // Linux: рабочий стол получает не картинку, а путь к PNG и читает файл сам.
+    // По умолчанию файл лежит в $XDG_RUNTIME_DIR, а у песочницы он свой: GNOME
+    // файла не находит и пишет «Failed to recognize image format». Папка данных
+    // видна обеим сторонам по одному пути.
+    #[cfg(target_os = "linux")]
+    let builder = builder.temp_dir_path(app.state::<AppState>().data_root.join("tray"));
 
     let _tray = builder
         .tooltip("Memiro AI")
@@ -392,7 +382,7 @@ pub fn run() {
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
                     if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                        toggle_and_notify(app);
+                        hotkey::pressed(app);
                     }
                 })
                 .build(),
@@ -447,6 +437,7 @@ pub fn run() {
                 manual_stop: std::sync::atomic::AtomicBool::new(false),
             });
 
+            app.manage(hotkey::HotkeyState::new(hotkey::is_wayland()));
             setup_global_shortcut(app);
             setup_tray(app)?;
             #[cfg(target_os = "macos")]
@@ -530,7 +521,10 @@ pub fn run() {
             commands::system_info,
             commands::system_audio_access,
             commands::open_privacy_settings,
-            update_hotkey,
+            hotkey::update_hotkey,
+            hotkey::hotkey_pressed,
+            hotkey::hotkey_status,
+            hotkey::hotkey_everywhere,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -3,18 +3,18 @@ import { getVersion } from "@tauri-apps/api/app";
 import { AudioLines, ChevronLeft, Mic, SlidersHorizontal, Sparkles, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { DEFAULT_MODEL, getSettings, isAiConfigured, saveSettings, SETTINGS_EVENT } from "../settings";
-import type { AiCheck, AppSettings } from "../types";
+import type { AiCheck, AppSettings, HotkeyStatus } from "../types";
 import type { SettingsTab } from "../navigation";
 import { api } from "../api";
 import { AUTO_RECORD_APPS, customProcs, resolveProcesses } from "../autorecord";
 import { getThemePref, setThemePref } from "../theme";
 import type { ThemePref } from "../theme";
 import { findUpdate } from "../updater";
-import { isMac, platform } from "../platform";
+import { accelKeys, isMac, platform } from "../platform";
 import { openBugReport } from "../bugreport";
 import { CopyLogButton } from "./CopyLogButton";
 import { HotkeyCapture } from "./HotkeyCapture";
-import { useHotkeyLimited } from "../hotkey";
+import { useHotkeyStatus } from "../hotkey";
 import { ModelsManager } from "./ModelsManager";
 import { MacPermissions } from "./MacPermissions";
 import { MemiroMark } from "./MemiroMark";
@@ -129,6 +129,81 @@ export function SettingsPage({ tab, onClose }: { tab: SettingsTab; onClose: () =
 }
 
 // ── Запись ──
+const TRAY = "Запись можно начать и остановить кнопкой в Memiro или через значок в трее.";
+
+/// Почему в Wayland клавиша не работает из других окон.
+function hotkeyWhyNot(portal: HotkeyStatus["portal"]): string {
+  switch (portal) {
+    case "blocked":
+      return `Из других окон не сработает: Memiro запущен в песочнице, её правила не пропускают запрос на общее сочетание клавиш. ${TRAY}`;
+    case "unavailable":
+      return `Из других окон не сработает: этот рабочий стол не даёт программам общих сочетаний клавиш в сеансе Wayland. ${TRAY}`;
+    case "denied":
+      return `Система не дала разрешения на работу из других окон. ${TRAY}`;
+    case "failed":
+      return `Включить работу из других окон не удалось: система не приняла запрос. ${TRAY}`;
+    default:
+      return "Чтобы сочетание работало и из других окон, нужно разрешение системы.";
+  }
+}
+
+/// Сочетание клавиш записи: что назначено и откуда оно сработает.
+function HotkeyGroup({ s, save }: PageProps) {
+  const status = useHotkeyStatus();
+  const everywhere = (on: boolean) => {
+    save((p) => ({ ...p, hotkeyEverywhere: on }));
+    void api
+      .hotkeyEverywhere(on)
+      // Отказ — не спрашивать при каждом запуске.
+      .then((r) => {
+        if (on && r.portal === "denied") save((p) => ({ ...p, hotkeyEverywhere: false }));
+      })
+      .catch(() => {});
+  };
+  const capture = <HotkeyCapture value={s.hotkey} onChange={(v) => save((p) => ({ ...p, hotkey: v }))} />;
+
+  if (status.mode === "global") {
+    return (
+      <Group
+        foot={`Сочетание работает из любого окна: первое нажатие начинает запись, второе останавливает. То же — в значке ${isMac ? "в строке меню" : "в трее"}.`}
+      >
+        <Cell title="Начать и остановить запись">{capture}</Cell>
+      </Group>
+    );
+  }
+  const portal = status.mode === "portal";
+  const asking = status.portal === "asking";
+  const canAsk = portal || asking || ["ready", "denied", "failed"].includes(status.portal);
+  return (
+    <Group
+      foot={
+        portal
+          ? `${status.trigger ? "Сочетание работает из любого окна: первое нажатие начинает запись, второе останавливает." : "Сочетание не назначено."} Сменить его можно в настройках системы: «Приложения» → Memiro.`
+          : s.hotkey
+            ? `Сочетание работает, когда открыто окно Memiro: первое нажатие начинает запись, второе останавливает. ${hotkeyWhyNot(status.portal)}`
+            : TRAY
+      }
+    >
+      <Cell title="Начать и остановить запись">
+        {portal ? (
+          <span className="keys">
+            {accelKeys(status.trigger ?? "").map((k) => (
+              <kbd key={k}>{k}</kbd>
+            ))}
+          </span>
+        ) : (
+          capture
+        )}
+      </Cell>
+      {canAsk && (portal || s.hotkey) && (
+        <Cell title="Работать из других окон" sub={asking ? "Ответьте в окне системы." : undefined}>
+          <Switch on={portal || asking} onChange={everywhere} label="Работать из других окон" />
+        </Cell>
+      )}
+    </Group>
+  );
+}
+
 function RecPage({ s, save }: PageProps) {
   const [proc, setProc] = useState("");
   const a = s.autoRecord;
@@ -144,21 +219,10 @@ function RecPage({ s, save }: PageProps) {
   // Звонки распознаются по аудио-сессиям Windows; на Mac и Linux раздел скрыт.
   const canDetect = platform === "windows";
   const on = a.enabled && canDetect;
-  const hotkeyLimited = useHotkeyLimited();
 
   return (
     <>
-      <Group
-        foot={
-          hotkeyLimited
-            ? "В сеансе Wayland (обычный вход в Linux) сочетание из других окон не срабатывает. Начинайте и останавливайте запись кнопкой в Memiro или через значок в трее."
-            : `Сочетание работает из любого окна: первое нажатие начинает запись, второе останавливает. То же — в значке ${isMac ? "в строке меню" : "в трее"}.`
-        }
-      >
-        <Cell title="Начать и остановить запись">
-          <HotkeyCapture value={s.hotkey} onChange={(v) => save((p) => ({ ...p, hotkey: v }))} />
-        </Cell>
-      </Group>
+      <HotkeyGroup s={s} save={save} />
 
       <Group>
         <Cell title="Расшифровывать сразу после записи" sub="Затем, если подключён ИИ, встреча получит название и итоги.">

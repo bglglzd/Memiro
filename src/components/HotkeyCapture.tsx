@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
+import { codeToToken } from "../hotkey";
 import { accelKeys, isMac } from "../platform";
 
 interface Props {
@@ -18,38 +19,6 @@ const MOD_CODES = new Set([
   "MetaLeft",
   "MetaRight",
 ]);
-
-/// Переводит event.code в токен акселератора Tauri (или null, если клавиша не
-/// подходит для хоткея).
-function codeToToken(code: string): string | null {
-  const m = /^Key([A-Z])$/.exec(code);
-  if (m) return m[1];
-  const d = /^Digit([0-9])$/.exec(code);
-  if (d) return d[1];
-  if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) return code; // F1..F24
-  const map: Record<string, string> = {
-    Space: "Space",
-    Enter: "Enter",
-    Tab: "Tab",
-    ArrowUp: "Up",
-    ArrowDown: "Down",
-    ArrowLeft: "Left",
-    ArrowRight: "Right",
-    Home: "Home",
-    End: "End",
-    PageUp: "PageUp",
-    PageDown: "PageDown",
-    Insert: "Insert",
-    Delete: "Delete",
-    Comma: ",",
-    Period: ".",
-    Slash: "/",
-    Backquote: "`",
-    Minus: "-",
-    Equal: "=",
-  };
-  return map[code] ?? null;
-}
 
 export function HotkeyCapture({ value, onChange }: Props) {
   const [listening, setListening] = useState(false);
