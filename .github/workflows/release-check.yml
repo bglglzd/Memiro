@@ -19,8 +19,8 @@ permissions:
   contents: read
 
 env:
-  TAG: ${{ inputs.tag || 'v0.16.4' }}
-  ENGINES: ${{ inputs.engines || 'parakeet' }}
+  TAG: ${{ inputs.tag || 'v0.17.0' }}
+  ENGINES: ${{ inputs.engines || 'tinyasr,parakeet' }}
 
 jobs:
   links:
@@ -31,6 +31,22 @@ jobs:
         with:
           node-version: 24
       - run: node scripts/check-release-files.mjs "$TAG"
+
+  ubuntu:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download the release file
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "*_amd64.deb" --output memiro.deb
+      # Только установка: окно, запись и расшифровка на Linux проверяются на компьютере.
+      - name: Install and check libraries, version and licenses
+        run: |
+          sudo apt-get update && sudo apt-get install -y ./memiro.deb
+          test "$(dpkg-query -W -f '${Version}' memiro-ai)" = "${TAG#v}"
+          ldd /usr/bin/Memiro | tee libraries.txt
+          if grep 'not found' libraries.txt; then exit 1; fi
+          grep -q 'Apache License' '/usr/lib/Memiro AI/THIRD_PARTY_NOTICES.txt'
 
   app:
     strategy:

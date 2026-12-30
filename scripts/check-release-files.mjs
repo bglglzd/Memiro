@@ -51,6 +51,7 @@ for (const [platform, { url, signature }] of Object.entries(latest.platforms)) {
 for (const name of [
   `Memiro.AI_${version}_aarch64.dmg`, `Memiro.AI_${version}_x64.dmg`,
   `Memiro.AI_${version}_x64-setup.exe`, `Memiro.AI_${version}_x64_en-US.msi`,
+  `Memiro.AI_${version}_amd64.deb`,
 ]) {
   const bytes = seen.get(base + name) ?? (await get(base + name));
   console.log(`ok ${name} ${bytes.length} sha256=${createHash("sha256").update(bytes).digest("hex")}`);
