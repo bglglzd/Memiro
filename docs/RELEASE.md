@@ -28,10 +28,16 @@ notes and install it after the user agrees.
      ```
    - or run **Actions → release → Run workflow** on `main` with `tag = vX.Y.Z` and
      `notes` = the changelog section (Markdown). The workflow creates the tag itself.
-8. **Verify the publication**:
+8. **Attach the Ubuntu package** once the release exists. `release.yml` builds Windows and macOS only. Take the `.deb`
+   from the `Ubuntu package` run on the same `main` commit:
+   ```bash
+   gh run download <ubuntu-run-id> -n Memiro-Ubuntu-amd64 -D <empty-folder>
+   gh release upload vX.Y.Z <empty-folder>/*.deb
+   ```
+9. **Verify the publication**:
    ```bash
    gh run view <release-run-id> --json conclusion --jq .conclusion    # success
-   gh release view vX.Y.Z --json isDraft,assets                        # setup.exe, .msi, .sig, latest.json
+   gh release view vX.Y.Z --json isDraft,assets                        # setup.exe, .msi, .dmg, .app.tar.gz, .sig, .deb, latest.json
    curl -sL https://github.com/bglglzd/Memiro/releases/latest/download/latest.json | grep version
    ```
 
@@ -132,6 +138,7 @@ tests, release a patch version and close the fixed issues with a link to the rel
 
 ## Fixing a broken release
 
-If the release build fails, nothing is published and users are unaffected. Fix it in a
+If the Windows build fails, nothing is published and users are unaffected. If a macOS build
+fails after it, the release is already public without that Mac. Fix it in a
 new PR and release the next patch version (`vX.Y.Z+1`). An unpublished tag can be
 deleted with `git push origin :refs/tags/vX.Y.Z`.
