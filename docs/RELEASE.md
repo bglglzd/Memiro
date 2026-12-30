@@ -28,7 +28,13 @@ notes and install it after the user agrees.
      ```
    - or run **Actions → release → Run workflow** on `main` with `tag = vX.Y.Z` and
      `notes` = the changelog section (Markdown). The workflow creates the tag itself.
-8. **Verify the publication**:
+8. **Attach the Ubuntu package.** `release.yml` builds Windows and macOS only. Take the `.deb`
+   from the `Ubuntu package` run on the same `main` commit:
+   ```bash
+   gh run download <ubuntu-run-id> -n Memiro-Ubuntu-amd64 -D <empty-folder>
+   gh release upload vX.Y.Z <empty-folder>/*.deb
+   ```
+9. **Verify the publication**:
    ```bash
    gh run view <release-run-id> --json conclusion --jq .conclusion    # success
    gh release view vX.Y.Z --json isDraft,assets                        # setup.exe, .msi, .sig, latest.json
