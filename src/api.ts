@@ -367,7 +367,7 @@ export const api = {
     inv("system_audio_access", { request }),
 
   /// ОС, её версия и архитектура — для отчёта об ошибке.
-  systemInfo: (): Promise<{ os: string; os_version: string; arch: string }> =>
+  systemInfo: (): Promise<{ os: string; os_version: string; arch: string; wayland?: boolean }> =>
     inv("system_info"),
 
   /// macOS: статус разрешений (микрофон, звук собеседников).

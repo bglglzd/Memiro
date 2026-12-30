@@ -203,6 +203,9 @@ pub struct SystemInfo {
     pub os: String,
     pub os_version: String,
     pub arch: String,
+    /// Linux в сеансе Wayland: глобальное сочетание клавиш там не работает
+    /// из чужих окон, интерфейс об этом говорит.
+    pub wayland: bool,
 }
 
 #[tauri::command]
@@ -211,6 +214,7 @@ pub fn system_info() -> SystemInfo {
         os: std::env::consts::OS.to_string(),
         os_version: os_version().unwrap_or_default(),
         arch: std::env::consts::ARCH.to_string(),
+        wayland: cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some(),
     }
 }
 
@@ -834,6 +838,11 @@ pub async fn transcribe(
             _ => transcript,
         };
         service::save_transcript(&state.data_root, &id, &transcript)?;
+        // Отчёты по прежнему тексту устарели.
+        // Расшифровка уже записана — сбой здесь не выдаём за её ошибку.
+        if let Err(e) = service::retire_reports(&state.data_root, &id) {
+            flog(&state.data_root, &format!("old reports not retired: {e}"));
+        }
         // Новая расшифровка — прежняя ИИ-корректура больше не к чему откатывать.
         let _ = std::fs::remove_file(service::meeting_dir(&state.data_root, &id).join(AI_FIX_BACKUP));
         {
@@ -2133,6 +2142,7 @@ pub async fn generate_report(
     context: Option<uxo_core::ai::MeetingContext>,
 ) -> AppResult<String> {
     let ctx = context.unwrap_or_default();
+    let mark = service::transcription_mark(&state.data_root, &id);
     let text = named_transcript_text(&state.data_root, &id, &ctx)?;
     let data_root = state.data_root.clone();
     let (rid, rkind) = (id.clone(), kind.clone());
@@ -2142,7 +2152,7 @@ pub async fn generate_report(
     })
     .await
     .map_err(|e| AppError::Http(format!("report join: {e}")))??;
-    service::save_report(&data_root, &rid, &kind, &report)?;
+    service::save_report_if_current(&data_root, &rid, &kind, &report, mark)?;
     if kind == "summary" {
         state.repo.lock().unwrap().update_status(&id, "summarized")?;
     }

@@ -9,6 +9,11 @@ installers for every version are on [GitHub Releases](https://github.com/bglglzd
 - **TinyASR by Telegram as a third local recognition engine.** Choose it in Settings → «Распознавание». It recognizes Russian, English and Ukrainian with punctuation, needs no graphics card, and its model is a 35 MB download that is checked before use and then works without the internet. Parakeet stays the default: it is clearly better at quiet speech far from the microphone. If a meeting is in another language, Memiro uses Whisper, as before.
 - License texts of TinyASR and Silero VAD are installed with the app (`THIRD_PARTY_NOTICES.txt`).
 
+### Fixed
+- **A deleted meeting stays deleted.** A transcription or report that finished after the meeting had been deleted re-created its folder and left the text on disk. Saving no longer creates meeting folders. A recording or import that fails to start no longer leaves an empty folder either.
+- **A new transcription no longer keeps the old summary.** Reports made from the previous text are removed from the meeting (a copy stays in its folder as `*.prev.md` until the meeting is deleted), and a report that was still being prepared is not saved.
+- **Linux: the app no longer promises what does not work.** The auto-record switch is hidden (call detection exists only on Windows), and in a Wayland session the settings say that the keyboard shortcut does not work from other windows.
+
 ### Security
 - Updated the D-Bus libraries used on Linux: zbus to 5.19.2 and 6.11.0, zvariant to 5.15.2 (RUSTSEC-2026-0740, RUSTSEC-2026-0741).
 

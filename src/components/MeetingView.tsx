@@ -477,6 +477,8 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved, co
       setDraft(null);
       setNotice("");
       api.getTranscript(meeting.id).then(setSavedTranscript).catch(() => {});
+      // Отчёты по прежнему тексту убраны вместе с ним.
+      api.getReports(meeting.id).then(setReports).catch(() => {});
       api.hasVoiceAnalysis(meeting.id).then(setHasVoices).catch(() => {});
       api.voiceAnalysisTrack(meeting.id).then(setVoiceTrack).catch(() => {});
     }
@@ -1173,7 +1175,7 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved, co
                 <MenuItem
                   icon={RefreshCw}
                   disabled={transcribing}
-                  title="Ваши правки и дописанные реплики сохранятся"
+                  title="Правки реплик и дописанные реплики сохранятся. Прежние отчёты уберутся — их нужно создать заново"
                   onSelect={pick(() => {
                     setTab("transcript");
                     doTranscribe();
