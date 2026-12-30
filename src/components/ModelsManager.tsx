@@ -14,7 +14,7 @@ export const WHISPER_CHOICES: { id: string; title: string; note: string }[] = [
   {
     id: "tinyasr-en-ru-uk",
     title: "TinyASR",
-    note: "Самая маленькая, быстрая на любом компьютере: русский, английский, украинский. Тихую речь издалека разбирает хуже Parakeet.",
+    note: "Самая маленькая, быстрая на любом компьютере: русский и английский. Тихую речь издалека разбирает хуже Parakeet.",
   },
   {
     id: "large-v3-turbo-q8_0",
