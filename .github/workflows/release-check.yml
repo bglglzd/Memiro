@@ -1,0 +1,80 @@
+name: release check
+
+# Проверяет файлы уже опубликованного релиза: ссылки, версии и подписи latest.json,
+# установку и расшифровку русской записи на чистых Windows и macOS. Ничего не публикует.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Тег опубликованного релиза, напр. v0.17.0"
+        required: true
+      engines:
+        description: "Движки через запятую: tinyasr, parakeet"
+        required: false
+        default: "tinyasr,parakeet"
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag }}
+  ENGINES: ${{ inputs.engines }}
+
+jobs:
+  links:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: node scripts/check-release-files.mjs "$TAG"
+
+  ubuntu:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download the release file
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "*_amd64.deb" --output memiro.deb
+      # Только установка: окно, запись и расшифровка на Linux проверяются на компьютере.
+      - name: Install and check libraries, version and licenses
+        run: |
+          sudo apt-get update && sudo apt-get install -y ./memiro.deb
+          test "$(dpkg-query -W -f '${Version}' memiro-ai)" = "${TAG#v}"
+          ldd /usr/bin/Memiro | tee libraries.txt
+          if grep 'not found' libraries.txt; then exit 1; fi
+          grep -q 'Apache License' '/usr/lib/Memiro AI/THIRD_PARTY_NOTICES.txt'
+
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows-setup, runner: windows-latest, file: "*_x64-setup.exe" }
+          - { name: windows-msi, runner: windows-latest, file: "*_x64_en-US.msi" }
+          - { name: macos-arm64, runner: macos-15, file: "*_aarch64.dmg" }
+          - { name: macos-x86_64, runner: macos-15-intel, file: "*_x64.dmg" }
+    name: app (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Download the release file
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PATTERN: ${{ matrix.file }}
+        run: gh release download "$TAG" --pattern "$PATTERN" --dir release-file
+      - name: Install, start and transcribe
+        shell: bash
+        run: node scripts/release-acceptance.mjs release-file/* "${TAG#v}" "$ENGINES"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: release-check-${{ matrix.name }}
+          path: release-acceptance-results/
+          retention-days: 30

@@ -40,6 +40,9 @@ notes and install it after the user agrees.
    gh release view vX.Y.Z --json isDraft,assets                        # setup.exe, .msi, .dmg, .app.tar.gz, .sig, .deb, latest.json
    curl -sL https://github.com/bglglzd/Memiro/releases/latest/download/latest.json | grep version
    ```
+   Then run **Actions → release check** with the same tag: it checks links, versions and
+   signatures, installs the published files on clean Ubuntu, Windows and macOS runners and
+   transcribes a Russian recording on Windows (also offline) and macOS.
 
 The release notes (`notes` input or the release body) are what users see in the
 «Update available» dialog, so write them for users.
