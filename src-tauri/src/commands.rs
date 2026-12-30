@@ -839,7 +839,10 @@ pub async fn transcribe(
         };
         service::save_transcript(&state.data_root, &id, &transcript)?;
         // Отчёты по прежнему тексту устарели.
-        service::retire_reports(&state.data_root, &id)?;
+        // Расшифровка уже записана — сбой здесь не выдаём за её ошибку.
+        if let Err(e) = service::retire_reports(&state.data_root, &id) {
+            flog(&state.data_root, &format!("old reports not retired: {e}"));
+        }
         // Новая расшифровка — прежняя ИИ-корректура больше не к чему откатывать.
         let _ = std::fs::remove_file(service::meeting_dir(&state.data_root, &id).join(AI_FIX_BACKUP));
         {

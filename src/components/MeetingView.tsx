@@ -1175,7 +1175,7 @@ export function MeetingView({ meeting, transState, onTranscribe, onMetaSaved, co
                 <MenuItem
                   icon={RefreshCw}
                   disabled={transcribing}
-                  title="Ваши правки и дописанные реплики сохранятся"
+                  title="Правки реплик и дописанные реплики сохранятся. Прежние отчёты уберутся — их нужно создать заново"
                   onSelect={pick(() => {
                     setTab("transcript");
                     doTranscribe();

@@ -527,15 +527,16 @@ pub fn import_recording(
     Ok(meeting)
 }
 
-/// Удаляет встречу из БД и стирает её папку с диска.
+/// Стирает папку встречи с диска и удаляет запись из БД. Сначала папка: если
+/// стереть не вышло, встреча остаётся в списке и удаление можно повторить.
 pub fn delete_meeting(repo: &Repo, data_root: &Path, id: &str) -> AppResult<()> {
     validate_id(id)?;
-    repo.delete(id)?;
+    repo.get(id)?;
     let dir = meeting_dir(data_root, id);
     if dir.exists() {
         std::fs::remove_dir_all(&dir)?;
     }
-    Ok(())
+    repo.delete(id)
 }
 
 /// Дорожки, которые может содержать папка встречи: записанная — `mic` +
@@ -944,8 +945,9 @@ pub fn transcription_mark(data_root: &Path, id: &str) -> u64 {
 }
 
 /// Убирает отчёты по прежней расшифровке после новой: на экране и в выгрузке
-/// их больше нет. Файл остаётся в папке встречи как `<имя>.prev.md` — в нём
-/// могли быть правки пользователя; удаляется вместе со встречей.
+/// их больше нет. Файл остаётся в папке встречи как `<имя>.prev.md` (следующие —
+/// `.prev2.md` и далее): в нём могли быть правки пользователя. Удаляются копии
+/// вместе со встречей.
 pub fn retire_reports(data_root: &Path, id: &str) -> AppResult<()> {
     validate_id(id)?;
     let dir = meeting_dir(data_root, id);
@@ -954,7 +956,13 @@ pub fn retire_reports(data_root: &Path, id: &str) -> AppResult<()> {
     for (_, file) in REPORT_KINDS {
         let path = dir.join(file);
         if path.exists() {
-            std::fs::rename(&path, path.with_extension("prev.md"))?;
+            let mut copy = path.with_extension("prev.md");
+            let mut n = 1u32;
+            while copy.exists() {
+                n += 1;
+                copy = path.with_extension(format!("prev{n}.md"));
+            }
+            std::fs::rename(&path, copy)?;
         }
     }
     Ok(())
@@ -963,7 +971,10 @@ pub fn retire_reports(data_root: &Path, id: &str) -> AppResult<()> {
 /// Сохраняет готовый ИИ-отчёт, только если встречу не расшифровали заново,
 /// пока он готовился: иначе вернулся бы отчёт по прежнему тексту.
 pub fn save_report_if_current(data_root: &Path, id: &str, kind: &str, text: &str, mark: u64) -> AppResult<()> {
-    if transcription_mark(data_root, id) != mark {
+    // Замок держим до конца записи: новая расшифровка не вклинится между
+    // проверкой и сохранением.
+    let counts = transcription_counts();
+    if counts.get(&meeting_dir(data_root, id)).copied().unwrap_or(0) != mark {
         return Err(AppError::InvalidState(
             "встречу расшифровали заново, пока готовился отчёт — создайте его ещё раз".into(),
         ));
@@ -1675,6 +1686,11 @@ mod tests {
         let mark = transcription_mark(dir.path(), "m1");
         save_report_if_current(dir.path(), "m1", "summary", "новые итоги", mark).unwrap();
         assert_eq!(load_report(dir.path(), "m1", "summary").unwrap().unwrap(), "новые итоги");
+
+        // Вторая расшифровка не затирает первую копию.
+        retire_reports(dir.path(), "m1").unwrap();
+        assert_eq!(std::fs::read_to_string(mdir.join("summary.prev.md")).unwrap(), "старые итоги");
+        assert_eq!(std::fs::read_to_string(mdir.join("summary.prev2.md")).unwrap(), "новые итоги");
     }
 
     #[test]
