@@ -3,7 +3,7 @@
 All notable changes to Memiro AI. Versions follow [Semantic Versioning](https://semver.org/);
 installers for every version are on [GitHub Releases](https://github.com/bglglzd/Memiro/releases).
 
-## [Unreleased]
+## [0.17.1] — 2026-12-31
 
 ### Added
 - **Linux, Wayland: the keyboard shortcut works.** In the Memiro window it starts and stops recording right away. To use it from other windows, turn on «Работать из других окон» in Settings → «Запись»: the system asks for permission once, and the shortcut can then be changed in the system settings. If the system or a sandbox does not allow it, the settings say why.
