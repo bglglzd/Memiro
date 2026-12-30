@@ -192,7 +192,7 @@ async function transcribe(engine, name) {
   const before = existsSync(file) ? statSync(file).mtimeMs : 0;
   const started = Date.now();
   await page(`
-    await click("button", (t) => t === "Встречи" || t.startsWith("Встречи"));
+    if (!find("button.m-item", () => true)) await click("button", (t) => t.startsWith("Встречи"));
     await click("button.m-item", () => true);
     const speakers = document.querySelector("select.speaker-count:not(.meeting-lang)");
     if (${!before}) {
